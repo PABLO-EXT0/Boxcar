@@ -1,0 +1,11 @@
+name: gate-test
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - run: echo gate-test
