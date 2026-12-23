@@ -12,8 +12,9 @@
 #
 # "nm" asks NetworkManager for the hotspot. "own" is for NetworkManager with
 # iwd, which can only make a slow one: the card is taken from NetworkManager
-# for as long as the network is up, and hostapd and dnsmasq run it. Nothing
-# permanent is changed and no file is kept; what to give back is noted in /run.
+# for as long as the network is up, and hostapd and dnsmasq run an added
+# interface on it. Nothing permanent is changed and no file is kept; what to
+# give back is noted in /run.
 export LC_ALL=C
 trap '' PIPE
 
@@ -22,8 +23,12 @@ TABLE=boxcar_hotspot
 LOCK=${BOXCAR_LOCK:-/run/boxcar-hotspot.lock}
 STATE=${BOXCAR_STATE:-/run/boxcar-hotspot.state}
 SYS=${BOXCAR_SYS:-/proc/sys}
+# The added interface. iwd leaves alone what appears after it has started.
+OWN_LINK=boxcar0
 OWN_ADDRESS=10.77.0.1
 IFACE=
+# The interface that carries the network.
+LINK=
 WATCH=
 MODE=
 AP=
@@ -44,8 +49,8 @@ stop_watch() {
 # True only if both directions are dropped for the interface.
 blocked() {
     rules=$(nft list table inet "$TABLE" 2>/dev/null) || return 1
-    case $rules in *"iifname \"$IFACE\" drop"*) ;; *) return 1 ;; esac
-    case $rules in *"oifname \"$IFACE\" drop"*) return 0 ;; esac
+    case $rules in *"iifname \"$LINK\" drop"*) ;; *) return 1 ;; esac
+    case $rules in *"oifname \"$LINK\" drop"*) return 0 ;; esac
     return 1
 }
 
@@ -74,26 +79,29 @@ end_process() {
 
 # What restore needs, should this process be killed.
 note() {
-    (umask 077 && printf '%s\n%s\n%s\n%s\n' "$IFACE" "$IPV6" "$AP" "$DHCP" >"$STATE")
+    (umask 077 && printf '%s\n%s\n%s\n' "$IFACE" "$AP" "$DHCP" >"$STATE")
 }
 
-# Takes the card from NetworkManager, at run time only. iwd does nothing with a
-# card that is in access point mode.
+exists() {
+    ip link show dev "$1" >/dev/null 2>&1
+}
+
+# Takes the card from NetworkManager, at run time only, and adds the interface
+# for the access point. The card itself stays down, so that iwd neither scans
+# nor connects with it meanwhile.
 release() {
-    IPV6=$(cat "$SYS/net/ipv6/conf/$IFACE/disable_ipv6" 2>/dev/null)
     AP=
     DHCP=
     note || return 1
     nmcli device set "$IFACE" managed no >/dev/null 2>&1 || return 1
-    tries=0
-    until ip link set "$IFACE" down >/dev/null 2>&1 &&
-        iw dev "$IFACE" set type __ap >/dev/null 2>&1; do
-        tries=$((tries + 1))
-        [ "$tries" -ge 10 ] && return 1
-        sleep 0.3
-    done
+    ip link set "$IFACE" down >/dev/null 2>&1 || return 1
+    # NetworkManager leaves the old network's address and routes behind.
+    ip addr flush dev "$IFACE" >/dev/null 2>&1
+    iw dev "$OWN_LINK" del >/dev/null 2>&1
+    iw dev "$IFACE" interface add "$OWN_LINK" type __ap >/dev/null 2>&1 || return 1
+    nmcli device set "$OWN_LINK" managed no >/dev/null 2>&1
     # The phone needs IPv4 only.
-    [ -n "$IPV6" ] && echo 1 2>/dev/null >"$SYS/net/ipv6/conf/$IFACE/disable_ipv6"
+    echo 1 2>/dev/null >"$SYS/net/ipv6/conf/$OWN_LINK/disable_ipv6"
     return 0
 }
 
@@ -101,18 +109,14 @@ release() {
 # taken. False if it could not all be done; the note stays for another try.
 restore() {
     [ -f "$STATE" ] || return 0
-    dev= ipv6= ap= dhcp=
-    { IFS= read -r dev; IFS= read -r ipv6; IFS= read -r ap; IFS= read -r dhcp; } <"$STATE"
+    dev= ap= dhcp=
+    { IFS= read -r dev; IFS= read -r ap; IFS= read -r dhcp; } <"$STATE"
     end_process "$ap" hostapd || return 1
     end_process "$dhcp" dnsmasq || return 1
+    iw dev "$OWN_LINK" del >/dev/null 2>&1
+    exists "$OWN_LINK" && return 1
     # A card that has been unplugged has nothing to give back.
-    if valid_interface "$dev" && ip link show dev "$dev" >/dev/null 2>&1; then
-        ip addr flush dev "$dev" >/dev/null 2>&1
-        ip link set "$dev" down >/dev/null 2>&1
-        iw dev "$dev" set type managed >/dev/null 2>&1 || return 1
-        case $ipv6 in
-        0 | 1) echo "$ipv6" 2>/dev/null >"$SYS/net/ipv6/conf/$dev/disable_ipv6" ;;
-        esac
+    if valid_interface "$dev" && exists "$dev"; then
         ip link set "$dev" up >/dev/null 2>&1
         nmcli device set "$dev" managed yes >/dev/null 2>&1 || return 1
     fi
@@ -124,7 +128,7 @@ restore() {
 # country is set: the system's own rules say which channels may be used.
 run_hostapd() {
     hostapd /dev/stdin >/dev/null 2>&1 9>&- <<CONF &
-interface=$IFACE
+interface=$LINK
 driver=nl80211
 ssid=$1
 wpa=2
@@ -141,7 +145,7 @@ CONF
     note
     tries=0
     while [ "$tries" -lt "${BOXCAR_WAIT:-150}" ]; do
-        case $(iw dev "$IFACE" info 2>/dev/null) in
+        case $(iw dev "$LINK" info 2>/dev/null) in
         *"ssid $1"*"type AP"*"channel "*) return 0 ;;
         esac
         # Gone, or not yet started under its own name.
@@ -166,9 +170,12 @@ vht_oper_centr_freq_seg0_idx=42'
     ax='ieee80211ax=1
 he_oper_chwidth=1
 he_oper_centr_freq_seg0_idx=42'
-    run_hostapd "$1" "$2" a 36 "$short
+    # The best is tried twice: a first try can fail for no lasting reason.
+    for again in 1 2; do
+        run_hostapd "$1" "$2" a 36 "$short
 $ac
 $ax" && return
+    done
     run_hostapd "$1" "$2" a 36 "$short
 $ac" && return
     run_hostapd "$1" "$2" a 36 "$ht
@@ -186,9 +193,9 @@ $ac" && return
 start_own() {
     release || return 1
     start_hostapd "$1" "$2" || return 1
-    ip addr add "$OWN_ADDRESS/24" dev "$IFACE" >/dev/null 2>&1 || return 1
+    ip addr add "$OWN_ADDRESS/24" dev "$LINK" >/dev/null 2>&1 || return 1
     dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --port=0 \
-        --interface="$IFACE" --bind-interfaces --except-interface=lo \
+        --interface="$LINK" --bind-interfaces --except-interface=lo \
         --dhcp-authoritative --leasefile-ro \
         --dhcp-range=10.77.0.10,10.77.0.99,255.255.255.0,12h \
         --dhcp-option=3,"$OWN_ADDRESS" --dhcp-option=6,"$OWN_ADDRESS" \
@@ -219,13 +226,13 @@ delete table inet $TABLE
 table inet $TABLE {
     chain forward {
         type filter hook forward priority -100; policy accept;
-        iifname "$IFACE" drop
-        oifname "$IFACE" drop
+        iifname "$LINK" drop
+        oifname "$LINK" drop
     }
     chain input {
         type filter hook input priority -100; policy accept;
-        iifname "$IFACE" udp dport 53 drop
-        iifname "$IFACE" tcp dport 53 drop
+        iifname "$LINK" udp dport 53 drop
+        iifname "$LINK" tcp dport 53 drop
     }
 }
 RULES
@@ -246,7 +253,7 @@ still_up() {
 # The same question for the network this script runs.
 own_still_up() {
     alive "$AP" hostapd && alive "$DHCP" dnsmasq || return 1
-    case $(iw dev "$IFACE" info 2>/dev/null) in
+    case $(iw dev "$LINK" info 2>/dev/null) in
     *"type AP"*"channel "*) unanswered=0 ;;
     *) unanswered=$((unanswered + 1)) ;;
     esac
@@ -331,7 +338,7 @@ bring_up() {
 read_radio() {
     CHANNEL=0
     WIDTH=0
-    line=$(iw dev "$IFACE" info 2>/dev/null | grep 'channel ' | head -n 1)
+    line=$(iw dev "$LINK" info 2>/dev/null | grep 'channel ' | head -n 1)
     case $line in *width:*) ;; *) return ;; esac
     number=${line#*channel }
     number=${number%% *}
@@ -355,6 +362,8 @@ guard_up() {
 open_network() {
     valid_interface "$IFACE" || { say "fail start"; return; }
     close_network || { say "fail stop"; return; }
+    LINK=$IFACE
+    [ "$MODE" = own ] && LINK=$OWN_LINK
     guard_up || return
     if [ "$MODE" = own ] && start_own "$1" "$2"; then
         address=$OWN_ADDRESS
@@ -363,8 +372,9 @@ open_network() {
         if [ "$MODE" = own ]; then
             # NetworkManager's slow network is better than none.
             close_network || { say "fail stop"; return; }
-            guard_up || return
             MODE=nm
+            LINK=$IFACE
+            guard_up || return
         fi
         if ! start_radio "$1" "$2"; then
             close_network

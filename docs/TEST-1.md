@@ -26,15 +26,15 @@ Downloads disappear after 7 days. If they are gone, press **Re-run all jobs** on
 sudo apt install ./*.deb
 ```
 
-This also installs what Boxcar needs (NetworkManager, dnsmasq, nftables, pkexec).
+This also installs what Boxcar needs (NetworkManager, dnsmasq, nftables, pkexec, hostapd, iw). Do not turn on the `hostapd` or `dnsmasq` service.
 
 **Linux (Arch, CachyOS and other Arch-based).** Use the AppImage. Install what it needs:
 
 ```sh
-sudo pacman -S --needed networkmanager dnsmasq nftables polkit util-linux fuse3
+sudo pacman -S --needed networkmanager dnsmasq nftables polkit util-linux fuse3 hostapd iw iproute2
 ```
 
-If pacman cannot download a package, update the system with `sudo pacman -Syu` and run the line again. Do not turn on the `dnsmasq` service; NetworkManager starts its own copy. `fuse2` is not needed.
+If pacman cannot download a package, update the system with `sudo pacman -Syu` and run the line again. Do not turn on the `dnsmasq` or `hostapd` service; Boxcar and NetworkManager start their own copies. `fuse2` is not needed.
 
 Then check that NetworkManager is the one running your network (it must say `connected` or `disconnected`, not an error):
 
@@ -51,7 +51,7 @@ chmod +x Boxcar_*.AppImage
 
 - Starting the network asks for your password. KDE and GNOME show that window by themselves. On a bare window manager you need a polkit agent running (for example `hyprpolkitagent`, `polkit-gnome` or `polkit-kde-agent`).
 - If the window stays blank or closes at once, try `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Boxcar_*.AppImage`.
-- If Boxcar says a program is needed and is not installed, install the package with that name (`nft` is in `nftables`, `pkexec` in `polkit`, `flock` in `util-linux`).
+- If Boxcar says a program is needed and is not installed, install the package with that name (`nft` is in `nftables`, `pkexec` in `polkit`, `flock` in `util-linux`, `ip` in `iproute2`).
 
 **Before connecting, check the firewall.** CachyOS often has `ufw` turned on, and it stops the phone joining. Look with `sudo ufw status`. If it says `active`, run the two `allow` lines under "If the phone joins but cannot connect" below before you start.
 
@@ -66,7 +66,7 @@ On Linux the laptop's Wi-Fi is taken over by Boxcar while the test runs, so the 
 1. **Laptop:** open Boxcar and press **Start the Wi-Fi network**.
    - Linux may ask for your computer password. Type it.
    - Windows may show a firewall question. Tick **both** Private and Public, then **Allow**.
-2. The laptop shows a network name, a password and a 6-digit code.
+2. The laptop shows a network name, a password and a 6-digit code. On Linux it also shows what the Wi-Fi network is using, for example "5 GHz, channel 36, 80 MHz wide", and warns if it is stuck on a slow setting. Note both down.
 3. **Phone:** open Boxcar and type those three in. Spaces in the password do not matter.
 4. Press **Connect to the computer**. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
 5. Both screens should say **Connected**.
@@ -113,6 +113,7 @@ The app itself does not measure internet use, so it says nothing about it.
 
 - Laptop model and system (for example "Windows 11", "Ubuntu 24.04" or "CachyOS"), and phone model and Android version.
 - Did the network start? Did the phone join? If not, the exact words of the message (a photo of the screen is fine).
+- The "Wi-Fi network:" line and any "Slow network" warning on the laptop.
 - File size, time taken and speed, for each direction.
 - Did both say **Check passed**? Does the file open?
 - Router usage before and after, and the result of the unplugged check if you did it.
@@ -122,7 +123,9 @@ The app itself does not measure internet use, so it says nothing about it.
 
 1. Phone: **Leave the network**. Laptop: **Stop the Wi-Fi network**. Closing Boxcar on the laptop also ends the network.
 2. To remove everything: uninstall Boxcar on both, and delete the `Boxcar` folder in Downloads.
-3. If the laptop's Wi-Fi does not come back, switch Wi-Fi off and on, or restart the laptop.
+3. If the laptop's Wi-Fi does not come back, switch Wi-Fi off and on, or restart the laptop. Boxcar changes nothing that survives a restart.
+
+On laptops where NetworkManager uses `iwd`, Boxcar runs the network itself: it borrows the Wi-Fi card from NetworkManager and gives it back when the network stops.
 
 ## If the phone joins but cannot connect (or cannot join)
 
@@ -137,4 +140,5 @@ A firewall on the laptop may be in the way.
   ```
 
   Undo them afterwards with `sudo ufw delete allow 67/udp` and `sudo ufw delete allow 47800/tcp`.
+- **Linux with `firewalld`:** run `sudo firewall-cmd --add-service=dhcp --add-port=47800/tcp`. This lasts until the firewall reloads or the laptop restarts.
 - **Windows:** turn off Mobile hotspot and internet connection sharing before starting.

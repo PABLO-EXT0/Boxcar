@@ -285,7 +285,11 @@ esac
 
     const IW: &str = r#"#!/bin/sh
 case "$*" in
-*"set type"*) echo "iw $*" >>"$FAKE/calls" ;;
+*"interface add"*)
+    echo "iw $*" >>"$FAKE/calls"
+    [ -e "$FAKE/no-vif" ] && exit 1
+    : >"$FAKE/vif" ;;
+*" del") echo "iw $*" >>"$FAKE/calls"; rm -f "$FAKE/vif" ;;
 *info)
     if [ -e "$FAKE/ap" ]; then
         width=20
@@ -303,6 +307,9 @@ exit 0
 "#;
     const IP: &str = r#"#!/bin/sh
 echo "ip $*" >>"$FAKE/calls"
+case "$*" in
+"link show dev boxcar0") [ -e "$FAKE/vif" ] ;;
+esac
 "#;
     const HOSTAPD: &str = r#"#!/bin/sh
 echo "hostapd $*" >>"$FAKE/calls"
@@ -310,6 +317,7 @@ cat "$1" >"$FAKE/conf"
 [ -e "$FAKE/no-hostapd" ] && exit 1
 [ -e "$FAKE/no-ax" ] && grep -q ieee80211ax "$FAKE/conf" && exit 1
 [ -e "$FAKE/no-5ghz" ] && grep -q hw_mode=a "$FAKE/conf" && exit 1
+[ -e "$FAKE/flaky" ] && rm "$FAKE/flaky" && exit 1
 trap 'rm -f "$FAKE/ap"; exit 0' TERM
 echo $$ >"$FAKE/ap"
 while :; do sleep 0.05; done
@@ -319,7 +327,7 @@ echo "dnsmasq $*" >>"$FAKE/calls"
 trap 'exit 0' TERM
 while :; do sleep 0.05; done
 "#;
-    const IPV6: &str = "net/ipv6/conf/wlan0";
+    const IPV6: &str = "net/ipv6/conf/boxcar0";
 
     /// The fake programs, written once: writing a program while another test
     /// is starting one can make it fail with "text file busy".
@@ -541,7 +549,8 @@ while :; do sleep 0.05; done
         !dir.join("state").exists()
             && !dir.join("ap").exists()
             && !dir.join("rules").exists()
-            && calls.contains("set type managed")
+            && !dir.join("vif").exists()
+            && calls.contains("ip link set wlan0 up")
             && calls.contains("device set wlan0 managed yes")
     }
 
@@ -553,9 +562,11 @@ while :; do sleep 0.05; done
         let order = [
             "nft -f",
             "device set wlan0 managed no",
-            "set type __ap",
+            "ip link set wlan0 down",
+            "ip addr flush dev wlan0",
+            "iw dev wlan0 interface add boxcar0 type __ap",
             "hostapd /dev/stdin",
-            "ip addr add 10.77.0.1/24 dev wlan0",
+            "ip addr add 10.77.0.1/24 dev boxcar0",
             "dnsmasq ",
         ]
         .map(|step| position(&calls, step));
@@ -565,11 +576,14 @@ while :; do sleep 0.05; done
         assert!(calls.contains("--port=0") && calls.contains("--conf-file=/dev/null"));
         let conf = rig.read("conf");
         assert!(conf.contains("wpa_passphrase=secretpassphrase\n"));
+        assert!(conf.contains("interface=boxcar0\n"));
+        let rules = rig.read("rules");
+        assert!(rules.contains("iifname \"boxcar0\" drop"));
+        assert!(rules.contains("oifname \"boxcar0\" drop"));
         assert!(conf.contains("ieee80211ax=1") && !conf.contains("country_code"));
         assert_eq!(rig.read(&format!("{IPV6}/disable_ipv6")), "1\n");
         assert_eq!(rig.ask("stop\n"), line("stopped"));
         assert!(given_back(&rig.dir));
-        assert_eq!(rig.read(&format!("{IPV6}/disable_ipv6")), "0\n");
     }
 
     #[test]
@@ -578,15 +592,24 @@ while :; do sleep 0.05; done
         assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
         assert!(!rig.read("conf").contains("ieee80211ax"));
 
+        // A first try that fails for no lasting reason costs no speed.
+        let mut flaky = Rig::new("flaky", &["flaky"]);
+        assert_eq!(flaky.start_own(), line("ready 10.77.0.1 5 36 80"));
+        assert!(flaky.read("conf").contains("ieee80211ax=1"));
+
         let mut slow = Rig::new("own-slow", &["no-5ghz"]);
         assert_eq!(slow.start_own(), line("ready 10.77.0.1 2.4 6 20"));
     }
 
     #[test]
-    fn falls_back_to_networkmanager_if_hostapd_will_not_run() {
+    fn falls_back_to_networkmanager_if_the_access_point_will_not_run() {
+        let mut no_vif = Rig::new("no-vif", &["no-vif"]);
+        assert_eq!(no_vif.start_own(), line("ready 10.42.0.1 2.4 6 40"));
+
         let mut rig = Rig::new("fallback", &["no-hostapd"]);
         assert_eq!(rig.start_own(), line("ready 10.42.0.1 2.4 6 40"));
-        assert!(rig.has("rules") && !rig.has("state"));
+        assert!(rig.has("rules") && !rig.has("state") && !rig.has("vif"));
+        assert!(rig.read("rules").contains("iifname \"wlan0\" drop"));
         let calls = rig.calls();
         assert!(position(&calls, "managed yes") < position(&calls, "connection up"));
     }

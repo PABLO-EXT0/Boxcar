@@ -22,18 +22,29 @@ boxcar_hotspot::Hotspot.stop()?;
 
 ## Linux
 
-NetworkManager hotspot with `ipv4.method shared` (which gives the phone its address by DHCP) and IPv6 off. 5 GHz is tried first (channels 36 and 149, 80 MHz where NetworkManager 1.50 or later allows it), then 2.4 GHz; `Network::band` says which came up. Power saving is turned off for the network. A card or country setting that forbids hosting on 5 GHz (common with Intel cards) ends up on 2.4 GHz. The profile is never saved to disk.
+There are two ways, chosen before the password prompt by whether the `iwd` service is running. Either way `Network::radio` is read back from the card with `iw` (band, channel, width), and `Radio::warning` says so when it is on the slow path.
+
+**NetworkManager's own hotspot** (the usual `wpa_supplicant` backend): `ipv4.method shared`, IPv6 off, 5 GHz first (channels 36 and 44, 80 MHz where NetworkManager 1.50 or later allows it), then 2.4 GHz. The profile is never saved to disk.
+
+**Our own access point** (NetworkManager with the `iwd` backend). That hotspot is slow, for two reasons found in the sources and then reproduced on virtual radios:
+
+- NetworkManager hands iwd only the name and password ([`nm-device-iwd.c`](https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/blob/main/src/core/devices/wifi/nm-device-iwd.c), `AccessPoint.Start`), so iwd uses its default, channel 6 on 2.4 GHz.
+- iwd announces 802.11n but never tells the kernel that the phone can use it, or WMM ([`src/ap.c`](https://git.kernel.org/pub/scm/network/wireless/iwd.git/tree/src/ap.c), `ap_associate_sta`), so there is no aggregation.
+
+So the card is taken from NetworkManager for as long as the network is up (`nmcli device set … managed no`, not persistent) and held down, an interface `boxcar0` is added to it, and `hostapd` and `dnsmasq` run that. The interface is needed: `hostapd` switches an existing card to station mode for a moment, and iwd then starts a scan that stops the access point from getting its channel. iwd leaves an added interface alone. No setting file is written and no country is set; `hostapd` reads its settings, with the passphrase, from a pipe. It tries 802.11ax, ac and n on channels 36–48 (80, 40, 20 MHz), then 2.4 GHz. Those channels need no radar check and are allowed indoors in [most countries](https://git.kernel.org/pub/scm/linux/kernel/git/wens/wireless-regdb.git/tree/db.txt); the system's regulatory setting still decides. If none of this works, NetworkManager's slow hotspot is used instead, with the warning.
+
+The phone gets an address (10.77.0.x), and no more: `dnsmasq` answers no names, and nothing is forwarded or translated.
 
 Checks that need no rights run first. Then `src/guard.sh` is run as root through `pkexec`. It stays until the app exits, so the password is asked once per app run. It:
 
-1. loads the nftables table `inet boxcar_hotspot`, which drops all forwarding to and from the Wi-Fi interface, and DNS questions from it (NetworkManager would otherwise pass them on);
+1. loads the nftables table `inet boxcar_hotspot`, which drops all forwarding to and from the network's interface, and DNS questions from it;
 2. only then brings the network up, and refuses (`CannotBlockInternet`) if the rules are not there;
-3. closes the network if the rules disappear, or if NetworkManager no longer lists it as active (suspend, Wi-Fi off, another network chosen), then removes the rules and says `lost` (checked every second). While it cannot confirm that the network is down, the rules stay;
-4. on `stop`, or when the app's end of the pipe closes, takes the network down and only then removes the rules. If the network will not stop, the rules stay.
+3. closes the network if the rules disappear, or the network goes down (suspend, Wi-Fi off, another network chosen, `hostapd` ending), then says `lost` (checked every second). While it cannot confirm that the network is down, the rules stay;
+4. on `stop`, when the app's end of the pipe closes, or if the helper itself is killed, takes the network down, gives the card back and only then removes the rules.
 
-If the helper itself is killed, the rules stay in place (internet stays blocked) and the next `start` cleans up.
+What has to be given back is noted in `/run/boxcar-hotspot.state`, so if both the helper and its watch are killed, the next `start` (or a restart of the computer) puts it right.
 
-Needs: NetworkManager, `dnsmasq` (the program only, not its service), `nft`, `pkexec` with a polkit agent, `flock`. A missing program is named before any password prompt. The `.deb` depends on them.
+Needs: NetworkManager, `dnsmasq` (the program only, not its service), `nft`, `pkexec` with a polkit agent, `flock`; with iwd also `hostapd` (its service stays off), `iw` and `ip`. A missing program is named before any password prompt. The `.deb` depends on them.
 
 ## Windows
 
@@ -43,11 +54,11 @@ A Wi-Fi Direct autonomous group owner with legacy settings, as in Microsoft's [w
 
 ## Not tested on real hardware
 
-Tests fake `nmcli`, `nft` and Windows. The nftables rules were loaded into a real kernel between network namespaces (forwarding stopped, the computer itself stayed reachable), and the `nmcli` profile arguments were accepted by NetworkManager 1.46. No Wi-Fi network has been started on either system. In particular:
+Tests fake `nmcli`, `nft`, `hostapd`, `iw`, `ip`, `dnsmasq` and Windows. The Linux helper was also run in a virtual machine with the real programs (NetworkManager 1.46, iwd 2.14, hostapd 2.10) on virtual radios (`mac80211_hwsim`): the access point came up on channel 36 at 80 MHz, a second radio joined with WMM, got an address and could not reach past the computer, and the card went back to its earlier network after `stop`, after the app went away, after the helper was killed and after `hostapd` died. Virtual radios say nothing about speed or a real driver. In particular:
 
-- Linux: the access point actually coming up (5 GHz on channel 36 especially), `passwd-file` supplying the passphrase for it, the phone getting an address, the old Wi-Fi connection coming back after `stop`.
+- Linux: any real Wi-Fi card (whether its driver accepts the added interface and 80 MHz), the speed, a real Android phone joining, suspend, and NetworkManager's own hotspot path on real hardware.
 - Windows: everything in `src/windows/winrt.rs` (only type-checked), the phone getting an address, what `is_up` reports after sleep or a driver reset.
 
 ## Firewalls (for whoever adds the listening port)
 
-The computer's own firewall can still stop the phone reaching the app. On Linux, `ufw` may block DHCP or the app's port, and `firewalld` puts shared connections in a zone that rejects most ports. On Windows the app (or its installer) needs an inbound allow rule, including for public networks.
+The computer's own firewall can still stop the phone reaching the app. On Linux, `ufw` may block DHCP or the app's port, `firewalld` puts shared connections in a zone that rejects most ports, and it puts `boxcar0` in its default zone. On Windows the app (or its installer) needs an inbound allow rule, including for public networks.
