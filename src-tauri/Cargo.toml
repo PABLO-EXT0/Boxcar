@@ -1,0 +1,21 @@
+[package]
+name = "boxcar"
+description = "Send files between a computer and a phone over a direct Wi-Fi link."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "boxcar_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-link = { path = "../crates/tauri-plugin-link" }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+boxcar-hotspot = { path = "../crates/hotspot" }
