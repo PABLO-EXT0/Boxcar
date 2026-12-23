@@ -14,9 +14,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+boxcar-engine = { path = "../crates/engine" }
+boxcar-pairing = { path = "../crates/pairing" }
+boxcar-screen = { path = "../crates/screen" }
+serde.workspace = true
 tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["net", "rt", "time"] }
 tauri-plugin-link = { path = "../crates/tauri-plugin-link" }
 tauri-plugin-files = { path = "../crates/tauri-plugin-files" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 boxcar-hotspot = { path = "../crates/hotspot" }
+tauri-plugin-dialog = "2"

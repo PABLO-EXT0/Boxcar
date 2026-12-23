@@ -1,0 +1,18 @@
+[package]
+name = "boxcar-screen"
+description = "What the plain test screen does: pair, connect, send and report. No window code."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+boxcar-engine = { path = "../engine" }
+boxcar-pairing = { path = "../pairing" }
+serde.workspace = true
+tokio = { version = "1", features = ["net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+blake3 = { version = "1", features = ["pure"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -1,0 +1,224 @@
+//! The phone's half of the test screen: it joins the computer's network.
+
+use std::fs::File;
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use boxcar_engine::{PartFile, PartId, Sink, Source, SourceFile, StdStore};
+use boxcar_pairing::{Store, DEFAULT_PORT};
+use boxcar_screen::{Chosen, Platform, Screen};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_files::{Destination, FilesExt, NewFile};
+use tauri_plugin_link::{JoinRequest, LinkExt, LinkInfo};
+use tokio::net::{TcpSocket, TcpStream};
+
+struct Picked(AppHandle);
+
+impl Source for Picked {
+    fn open(&self, key: &Path) -> io::Result<Box<dyn SourceFile>> {
+        let id = key.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+        let file = self.0.files().open_read(id).map_err(io::Error::other)?;
+        Ok(Box::new(file))
+    }
+}
+
+/// Parts and finished files are first kept in the app's own folder, then copied
+/// to Download/Boxcar once checked. That needs twice the space for a moment.
+struct Downloads {
+    app: AppHandle,
+    private: StdStore,
+    root: std::path::PathBuf,
+}
+
+impl Sink for Downloads {
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        let free = self.app.files().free_space().map_err(io::Error::other)?;
+        Ok(Some(free / 2))
+    }
+    fn part_len(&self, id: &PartId) -> io::Result<u64> {
+        self.private.part_len(id)
+    }
+    fn open_part(&self, id: &PartId) -> io::Result<Box<dyn PartFile>> {
+        self.private.open_part(id)
+    }
+    fn commit(&self, id: &PartId, path: &[String], mtime: Option<u64>) -> io::Result<String> {
+        let kept = self.root.join(self.private.commit(id, path, mtime)?);
+        let saved = self.publish(&kept, path);
+        let _ = std::fs::remove_file(&kept);
+        saved
+    }
+    fn discard(&self, id: &PartId) -> io::Result<()> {
+        self.private.discard(id)
+    }
+    fn journal_read(&self, transfer: &str) -> io::Result<Vec<u8>> {
+        self.private.journal_read(transfer)
+    }
+    fn journal_append(&self, transfer: &str, bytes: &[u8]) -> io::Result<()> {
+        self.private.journal_append(transfer, bytes)
+    }
+}
+
+impl Downloads {
+    fn publish(&self, kept: &Path, path: &[String]) -> io::Result<String> {
+        let files = self.app.files();
+        let (name, dirs) = path.split_last().ok_or(io::ErrorKind::InvalidInput)?;
+        let mut pending = files
+            .create(&NewFile {
+                dirs: dirs.to_vec(),
+                name: name.clone(),
+                destination: Destination::Downloads,
+            })
+            .map_err(io::Error::other)?;
+        let copied = File::open(kept).and_then(|mut from| io::copy(&mut from, &mut pending.file));
+        drop(pending.file);
+        let saved = copied.and_then(|_| files.finish(&pending.id).map_err(io::Error::other));
+        if saved.is_err() {
+            let _ = files.discard(&pending.id);
+        }
+        Ok(saved?.name)
+    }
+}
+
+pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>> {
+    let data = app.path().app_data_dir()?;
+    let root = data.join("incoming");
+    let private = StdStore::new(root.clone());
+    // Anything left from a transfer that was never carried on.
+    let _ = private.clean_older_than(Duration::from_secs(7 * 24 * 3600));
+    let awake = app.clone();
+    Ok(Platform {
+        identity: Store::open(data.join("identity.json"), "Phone")?,
+        source: Arc::new(Picked(app.clone())),
+        sink: Arc::new(Downloads {
+            app: app.clone(),
+            private,
+            root,
+        }),
+        folder: "Download/Boxcar".into(),
+        awake: Box::new(move |on| {
+            let app = awake.clone();
+            // The files plugin must not be called from the main thread.
+            tauri::async_runtime::spawn_blocking(move || {
+                // Only keeps the transfer going with the screen off, so a
+                // refusal is not worth stopping for.
+                let _ = if on {
+                    app.files().start_transfer("Boxcar", "Moving a file")
+                } else {
+                    app.files().stop_transfer()
+                };
+            });
+        }),
+    })
+}
+
+/// Joins the computer's network, then pairs (with `code`) or connects again
+/// (without).
+#[tauri::command]
+pub async fn test_connect(
+    app: AppHandle,
+    screen: State<'_, Arc<Screen>>,
+    name: String,
+    password: String,
+    code: String,
+) -> Result<(), String> {
+    screen.set_problem(None);
+    let asking = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        asking.files().request_notification_permission()
+    })
+    .await;
+    let link = app
+        .link()
+        .join(JoinRequest {
+            ssid: name.trim().to_owned(),
+            passphrase: password.chars().filter(|c| !c.is_whitespace()).collect(),
+            bssid: None,
+            timeout_ms: None,
+        })
+        .await
+        .map_err(|e| join_problem(e.code(), &e.to_string()))?;
+    let socket = reach(&app, &link).await?;
+    screen.connect(socket, &code).await
+}
+
+fn join_problem(code: &str, detail: &str) -> String {
+    match code {
+        "permission_denied" => "Boxcar was not allowed to use the local network. Allow \"Nearby devices\" for Boxcar in the phone's settings, then try again.".into(),
+        "invalid" => "Check the network name and password: copy them exactly as the computer shows them.".into(),
+        "unavailable" => "The phone did not join the computer's network. Check the network is started on the computer, the name and password are exact, and tap Connect when Android asks.".into(),
+        _ => format!("The phone could not join the computer's network ({detail})."),
+    }
+}
+
+/// The computer's address is usually announced by the network; if not, it is
+/// the first address of the phone's own range.
+fn computer_address(link: &LinkInfo) -> Option<Ipv4Addr> {
+    if let Some(host) = link.host_address.as_deref().and_then(|a| a.parse().ok()) {
+        return Some(host);
+    }
+    let [a, b, c, _] = link
+        .local_address
+        .as_deref()?
+        .parse::<Ipv4Addr>()
+        .ok()?
+        .octets();
+    Some(Ipv4Addr::new(a, b, c, 1))
+}
+
+async fn reach(app: &AppHandle, link: &LinkInfo) -> Result<TcpStream, String> {
+    let address = computer_address(link)
+        .map(|a| SocketAddr::from((a, DEFAULT_PORT)))
+        .ok_or("The phone joined the network but got no address on it. A firewall on the computer may be blocking it.")?;
+    let mut last = String::new();
+    for _ in 0..5 {
+        let socket = TcpSocket::new_v4().map_err(|e| e.to_string())?;
+        app.link()
+            .bind_socket(&socket)
+            .map_err(|e| format!("The link was lost ({e}). Press Connect again."))?;
+        match tokio::time::timeout(Duration::from_secs(3), socket.connect(address)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => last = e.to_string(),
+            Err(_) => last = "no answer".into(),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Err(format!("The phone joined the network but could not reach Boxcar on the computer ({last}). The computer's firewall may be blocking it."))
+}
+
+#[tauri::command]
+pub fn test_new_code() {}
+
+/// Asks for files and sends them.
+#[tauri::command]
+pub async fn test_send(app: AppHandle, screen: State<'_, Arc<Screen>>) -> Result<(), String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || app.files().pick_files())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("The file could not be picked ({e})."))?;
+    if picked.files.is_empty() && picked.skipped > 0 {
+        return Err("That file could not be read. Pick a file stored on this phone.".into());
+    }
+    screen.send(
+        picked
+            .files
+            .into_iter()
+            .map(|f| Chosen {
+                key: f.id.into(),
+                name: f.name,
+                size: f.size,
+            })
+            .collect(),
+    )
+}
+
+#[tauri::command]
+pub async fn test_disconnect(app: AppHandle, screen: State<'_, Arc<Screen>>) -> Result<(), String> {
+    screen.disconnect().await;
+    app.link()
+        .leave()
+        .await
+        .map_err(|e| format!("The phone could not leave the network ({e}). Closing the app will."))
+}
