@@ -23,4 +23,5 @@ thiserror.workspace = true
 tokio = { version = "1", features = ["io-util", "time"] }
 
 [dev-dependencies]
+boxcar-engine = { path = "../engine" }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "test-util", "time"] }

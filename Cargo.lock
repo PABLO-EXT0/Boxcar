@@ -242,6 +242,7 @@ dependencies = [
 name = "boxcar-pairing"
 version = "0.1.0"
 dependencies = [
+ "boxcar-engine",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
