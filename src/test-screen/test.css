@@ -11,4 +11,5 @@ dd { margin: 0; font: 700 26px/1.3 ui-monospace, monospace; overflow-wrap: anywh
 progress { width: 100%; height: 22px; }
 h2 { font-size: 19px; overflow-wrap: anywhere; }
 #problem { border: 3px solid #c4281f; border-radius: 8px; padding: 10px 12px; }
+#slow { border: 3px solid #b26a00; border-radius: 8px; padding: 10px 12px; font-weight: 700; }
 #result.done { font-weight: 700; color: #1d8a3a; }

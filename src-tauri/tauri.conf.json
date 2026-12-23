@@ -42,7 +42,10 @@
           "dnsmasq-base",
           "nftables",
           "pkexec | policykit-1",
-          "util-linux"
+          "util-linux",
+          "hostapd",
+          "iw",
+          "iproute2"
         ]
       }
     },

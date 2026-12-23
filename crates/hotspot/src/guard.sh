@@ -3,23 +3,41 @@
 # network comes up and come out only after it is down. If the app dies, its end
 # of the pipe closes and this takes everything down.
 #
-# Commands on stdin: "start" followed by three lines (interface, network name,
-# passphrase), or "stop". Answers on stdout: "ready <ip> <5|2.4>", "stopped",
-# "fail <reason>"; and "lost", unasked, if the network goes down by itself. Nothing from stdin is ever run as code, and the passphrase is
-# never an argument of a program.
+# Commands on stdin: "start" followed by four lines (interface, network name,
+# passphrase, "nm" or "own"), or "stop". Answers on stdout:
+# "ready <ip> <5|2.4> <channel> <width in MHz>" (0 where not known), "stopped",
+# "fail <reason>"; and "lost", unasked, if the network goes down by itself.
+# Nothing from stdin is ever run as code, and the passphrase is never an
+# argument of a program.
+#
+# "nm" asks NetworkManager for the hotspot. "own" is for NetworkManager with
+# iwd, which can only make a slow one: the card is taken from NetworkManager
+# for as long as the network is up, and hostapd and dnsmasq run it. Nothing
+# permanent is changed and no file is kept; what to give back is noted in /run.
 export LC_ALL=C
 trap '' PIPE
 
 NAME=boxcar-hotspot
 TABLE=boxcar_hotspot
 LOCK=${BOXCAR_LOCK:-/run/boxcar-hotspot.lock}
+STATE=${BOXCAR_STATE:-/run/boxcar-hotspot.state}
+SYS=${BOXCAR_SYS:-/proc/sys}
+OWN_ADDRESS=10.77.0.1
 IFACE=
 WATCH=
+MODE=
+AP=
+DHCP=
 
 say() { printf '%s\n' "$1" 2>/dev/null; }
 
+# KILL, because TERM is lost if it arrives while the shell is still setting the
+# watch up.
 stop_watch() {
-    [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null
+    if [ -n "$WATCH" ]; then
+        kill -9 "$WATCH" 2>/dev/null
+        wait "$WATCH" 2>/dev/null
+    fi
     WATCH=
 }
 
@@ -31,10 +49,161 @@ blocked() {
     return 1
 }
 
+valid_interface() {
+    case $1 in '' | . | .. | *[!A-Za-z0-9_.-]*) return 1 ;; esac
+}
+
+# True while process $1 is the program $2 and has not ended.
+alive() {
+    case $1 in '' | *[!0-9]*) return 1 ;; esac
+    [ "$(cat "/proc/$1/comm" 2>/dev/null)" = "$2" ] || return 1
+    case $(cat "/proc/$1/stat" 2>/dev/null) in *') Z '*) return 1 ;; esac
+}
+
+end_process() {
+    alive "$1" "$2" || return 0
+    kill "$1" 2>/dev/null
+    tries=0
+    while alive "$1" "$2"; do
+        tries=$((tries + 1))
+        [ "$tries" -eq 30 ] && kill -9 "$1" 2>/dev/null
+        [ "$tries" -ge 50 ] && return 1
+        sleep 0.1
+    done
+}
+
+# What restore needs, should this process be killed.
+note() {
+    (umask 077 && printf '%s\n%s\n%s\n%s\n' "$IFACE" "$IPV6" "$AP" "$DHCP" >"$STATE")
+}
+
+# Takes the card from NetworkManager, at run time only. iwd does nothing with a
+# card that is in access point mode.
+release() {
+    IPV6=$(cat "$SYS/net/ipv6/conf/$IFACE/disable_ipv6" 2>/dev/null)
+    AP=
+    DHCP=
+    note || return 1
+    nmcli device set "$IFACE" managed no >/dev/null 2>&1 || return 1
+    tries=0
+    until ip link set "$IFACE" down >/dev/null 2>&1 &&
+        iw dev "$IFACE" set type __ap >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        [ "$tries" -ge 10 ] && return 1
+        sleep 0.3
+    done
+    # The phone needs IPv4 only.
+    [ -n "$IPV6" ] && echo 1 2>/dev/null >"$SYS/net/ipv6/conf/$IFACE/disable_ipv6"
+    return 0
+}
+
+# Ends the two programs and gives the card back. Does nothing if it was not
+# taken. False if it could not all be done; the note stays for another try.
+restore() {
+    [ -f "$STATE" ] || return 0
+    dev= ipv6= ap= dhcp=
+    { IFS= read -r dev; IFS= read -r ipv6; IFS= read -r ap; IFS= read -r dhcp; } <"$STATE"
+    end_process "$ap" hostapd || return 1
+    end_process "$dhcp" dnsmasq || return 1
+    # A card that has been unplugged has nothing to give back.
+    if valid_interface "$dev" && ip link show dev "$dev" >/dev/null 2>&1; then
+        ip addr flush dev "$dev" >/dev/null 2>&1
+        ip link set "$dev" down >/dev/null 2>&1
+        iw dev "$dev" set type managed >/dev/null 2>&1 || return 1
+        case $ipv6 in
+        0 | 1) echo "$ipv6" 2>/dev/null >"$SYS/net/ipv6/conf/$dev/disable_ipv6" ;;
+        esac
+        ip link set "$dev" up >/dev/null 2>&1
+        nmcli device set "$dev" managed yes >/dev/null 2>&1 || return 1
+    fi
+    rm -f "$STATE"
+}
+
+# $1 ssid, $2 passphrase, $3 hw_mode, $4 channel, $5 further hostapd lines.
+# hostapd reads its settings from a pipe, so no file holds the passphrase. No
+# country is set: the system's own rules say which channels may be used.
+run_hostapd() {
+    hostapd /dev/stdin >/dev/null 2>&1 9>&- <<CONF &
+interface=$IFACE
+driver=nl80211
+ssid=$1
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=$2
+hw_mode=$3
+channel=$4
+wmm_enabled=1
+ieee80211n=1
+$5
+CONF
+    AP=$!
+    note
+    tries=0
+    while [ "$tries" -lt "${BOXCAR_WAIT:-150}" ]; do
+        case $(iw dev "$IFACE" info 2>/dev/null) in
+        *"ssid $1"*"type AP"*"channel "*) return 0 ;;
+        esac
+        # Gone, or not yet started under its own name.
+        [ "$tries" -gt 5 ] && ! alive "$AP" hostapd && break
+        tries=$((tries + 1))
+        sleep 0.1
+    done
+    end_process "$AP" hostapd
+    return 1
+}
+
+# Channels 36 to 48 are the 5 GHz ones that nearly every country allows indoors
+# with no radar check. Widest first; hostapd refuses what the card or the
+# country setting does not allow, and then the next is tried.
+start_hostapd() {
+    ht='ht_capab=[HT40+]'
+    short='ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+vht_capab=[SHORT-GI-80]'
+    ac='ieee80211ac=1
+vht_oper_chwidth=1
+vht_oper_centr_freq_seg0_idx=42'
+    ax='ieee80211ax=1
+he_oper_chwidth=1
+he_oper_centr_freq_seg0_idx=42'
+    run_hostapd "$1" "$2" a 36 "$short
+$ac
+$ax" && return
+    run_hostapd "$1" "$2" a 36 "$short
+$ac" && return
+    run_hostapd "$1" "$2" a 36 "$ht
+$ac" && return
+    run_hostapd "$1" "$2" a 36 "$ht" && return
+    run_hostapd "$1" "$2" a 36 "" && return
+    for channel in 6 1 11; do
+        run_hostapd "$1" "$2" g "$channel" "" && return
+    done
+    return 1
+}
+
+# The network run by this script itself. The phone gets an address and nothing
+# else: no name server answers and nothing is forwarded.
+start_own() {
+    release || return 1
+    start_hostapd "$1" "$2" || return 1
+    ip addr add "$OWN_ADDRESS/24" dev "$IFACE" >/dev/null 2>&1 || return 1
+    dnsmasq --keep-in-foreground --conf-file=/dev/null --pid-file= --port=0 \
+        --interface="$IFACE" --bind-interfaces --except-interface=lo \
+        --dhcp-authoritative --leasefile-ro \
+        --dhcp-range=10.77.0.10,10.77.0.99,255.255.255.0,12h \
+        --dhcp-option=3,"$OWN_ADDRESS" --dhcp-option=6,"$OWN_ADDRESS" \
+        </dev/null >/dev/null 2>&1 9>&- &
+    DHCP=$!
+    note
+    sleep 0.5
+    alive "$DHCP" dnsmasq
+}
+
 # Takes the network down, then the rules. The rules stay if the network might
 # still be up.
 close_network() {
     stop_watch
+    restore || return 1
     nmcli connection down id "$NAME" >/dev/null 2>&1
     nmcli connection delete id "$NAME" >/dev/null 2>&1
     active=$(nmcli -t -f NAME connection show --active 2>/dev/null) || return 1
@@ -74,26 +243,46 @@ still_up() {
     fi
 }
 
+# The same question for the network this script runs.
+own_still_up() {
+    alive "$AP" hostapd && alive "$DHCP" dnsmasq || return 1
+    case $(iw dev "$IFACE" info 2>/dev/null) in
+    *"type AP"*"channel "*) unanswered=0 ;;
+    *) unanswered=$((unanswered + 1)) ;;
+    esac
+    [ "$unanswered" -lt 3 ]
+}
+
+network_up() {
+    if [ "$MODE" = own ]; then own_still_up; else still_up; fi
+}
+
+# Not "kill -0", which still answers for a killed helper that nobody has
+# collected yet. ($$ is the helper, also inside the watch.)
+helper_alive() {
+    case $(cat "/proc/$$/stat" 2>/dev/null) in '' | *') Z '*) return 1 ;; esac
+}
+
 # Suspend, Wi-Fi switched off or another network chosen take the access point
 # down; a firewall service restarting can flush the rules. Either way the
 # network is closed, the rules come out once it is down, and the app is told.
 watch() {
     unanswered=0
     while sleep "${BOXCAR_WATCH:-1}"; do
-        # If the helper was killed, only keep internet blocked: cleaning up
-        # could now take apart a newer helper's network.
-        if ! kill -0 "$$" 2>/dev/null; then
+        # If the helper was killed, take everything down in its place. The
+        # lock shows that no newer helper has taken over.
+        if ! helper_alive; then
             exec >/dev/null
-            blocked && continue
-            nmcli connection down id "$NAME" >/dev/null 2>&1
+            exec 9>"$LOCK" && flock -n 9 || break
+            until close_network; do sleep "${BOXCAR_WATCH:-1}"; done
             break
         fi
-        still_up && blocked && continue
+        network_up && blocked && continue
         close_network
         closed=$?
         say "lost"
         # The network may still be up: keep the rules and keep trying.
-        while [ "$closed" -ne 0 ] && sleep "${BOXCAR_WATCH:-1}" && kill -0 "$$" 2>/dev/null; do
+        while [ "$closed" -ne 0 ] && sleep "${BOXCAR_WATCH:-1}" && helper_alive; do
             close_network
             closed=$?
         done
@@ -102,12 +291,13 @@ watch() {
 }
 
 # 5 GHz is much faster than 2.4 GHz, but not every card or country allows
-# hosting there. Channels 36 and 149 need no radar checks; 80 MHz is tried
-# first. Sets BAND to what came up.
+# hosting there. Channel 36 (and 44 beside it) needs no radar check and is
+# allowed indoors nearly everywhere; 80 MHz is tried first. Sets BAND to what
+# was asked for.
 start_radio() {
     if [ "$(nmcli -g WIFI-PROPERTIES.5GHZ device show "$IFACE" 2>/dev/null)" != no ]; then
         BAND=5
-        for channel in 36 149; do
+        for channel in 36 44; do
             bring_up "$1" "$2" a "$channel" 80 15 && return
             bring_up "$1" "$2" a "$channel" "" 15 && return
         done
@@ -137,23 +327,54 @@ bring_up() {
         nmcli --wait "$6" connection up id "$NAME" passwd-file /dev/stdin >/dev/null 2>&1
 }
 
+# Asks the card what it is really doing, and corrects BAND if it can tell.
+read_radio() {
+    CHANNEL=0
+    WIDTH=0
+    line=$(iw dev "$IFACE" info 2>/dev/null | grep 'channel ' | head -n 1)
+    case $line in *width:*) ;; *) return ;; esac
+    number=${line#*channel }
+    number=${number%% *}
+    wide=${line#*width: }
+    wide=${wide%% *}
+    case $number in '' | *[!0-9]*) return ;; esac
+    case $wide in '' | *[!0-9]*) return ;; esac
+    CHANNEL=$number
+    WIDTH=$wide
+    if [ "$CHANNEL" -le 14 ]; then BAND=2.4; else BAND=5; fi
+}
+
+# Puts the rules in, or says why nothing was started.
+guard_up() {
+    { block && blocked; } && return
+    close_network
+    say "fail firewall"
+    return 1
+}
+
 open_network() {
-    case $IFACE in
-    '' | *[!A-Za-z0-9_.-]*) say "fail start"; return ;;
-    esac
+    valid_interface "$IFACE" || { say "fail start"; return; }
     close_network || { say "fail stop"; return; }
-    if ! { block && blocked; }; then
-        close_network
-        say "fail firewall"
-        return
+    guard_up || return
+    if [ "$MODE" = own ] && start_own "$1" "$2"; then
+        address=$OWN_ADDRESS
+        BAND=2.4
+    else
+        if [ "$MODE" = own ]; then
+            # NetworkManager's slow network is better than none.
+            close_network || { say "fail stop"; return; }
+            guard_up || return
+            MODE=nm
+        fi
+        if ! start_radio "$1" "$2"; then
+            close_network
+            say "fail start"
+            return
+        fi
+        address=$(nmcli -g IP4.ADDRESS device show "$IFACE" 2>/dev/null | head -n 1)
+        address=${address%%/*}
     fi
-    if ! start_radio "$1" "$2"; then
-        close_network
-        say "fail start"
-        return
-    fi
-    address=$(nmcli -g IP4.ADDRESS device show "$IFACE" 2>/dev/null | head -n 1)
-    address=${address%%/*}
+    read_radio
     if ! blocked; then
         close_network
         say "fail firewall"
@@ -161,10 +382,12 @@ open_network() {
         close_network
         say "fail address"
     else
-        say "ready $address $BAND"
-        # Keeps stdout, to say "lost".
-        watch </dev/null 2>/dev/null 9>&- &
+        # Keeps stdout, to say "lost". Started before the answer, so that the
+        # network is never up without it.
+        # "exec" really closes the lock; a redirection would keep a copy open.
+        { exec 9>&-; watch; } </dev/null 2>/dev/null &
         WATCH=$!
+        say "ready $address $BAND $CHANNEL $WIDTH"
     fi
 }
 
@@ -177,7 +400,8 @@ trap 'exit 1' HUP INT TERM
 while IFS= read -r command; do
     case $command in
     start)
-        IFS= read -r IFACE && IFS= read -r ssid && IFS= read -r passphrase || break
+        IFS= read -r IFACE && IFS= read -r ssid && IFS= read -r passphrase &&
+            IFS= read -r MODE || break
         open_network "$ssid" "$passphrase"
         ;;
     stop)

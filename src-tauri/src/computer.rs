@@ -42,6 +42,8 @@ pub async fn test_connect(
     screen.set_network(Some(Network {
         name: network.credentials.ssid.clone(),
         password: network.credentials.passphrase.clone(),
+        radio: network.radio.map(|r| r.describe()),
+        warning: network.radio.and_then(|r| r.warning()).map(str::to_owned),
     }));
     let address = SocketAddr::from((network.address, DEFAULT_PORT));
     if let Err(e) = screen.listen(address).await {

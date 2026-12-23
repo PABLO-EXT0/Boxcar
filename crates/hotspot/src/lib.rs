@@ -33,9 +33,47 @@ pub struct Network {
     pub credentials: Credentials,
     /// This computer's address on the network; the phone connects to it.
     pub address: Ipv4Addr,
-    /// The radio band in use, or `None` if the system does not say (Windows
+    /// What the radio is doing, or `None` if the system does not say (Windows
     /// picks it and has no way to ask or choose).
-    pub band: Option<Band>,
+    pub radio: Option<Radio>,
+}
+
+/// The radio's band and, where the system says, channel and width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Radio {
+    pub band: Band,
+    pub channel: Option<u16>,
+    pub width_mhz: Option<u16>,
+}
+
+impl Radio {
+    /// For showing: "5 GHz, channel 36, 80 MHz wide".
+    pub fn describe(&self) -> String {
+        let mut text = match self.band {
+            Band::Ghz2 => "2.4 GHz".to_owned(),
+            Band::Ghz5 => "5 GHz".to_owned(),
+        };
+        if let Some(channel) = self.channel {
+            text += &format!(", channel {channel}");
+        }
+        if let Some(width) = self.width_mhz {
+            text += &format!(", {width} MHz wide");
+        }
+        text
+    }
+
+    /// What to tell the person when the network is slower than it should be.
+    pub fn warning(&self) -> Option<&'static str> {
+        match (self.band, self.width_mhz) {
+            (Band::Ghz2, _) => Some(
+                "Slow network: it is on 2.4 GHz, so files move several times slower than on 5 GHz. This computer, its Wi-Fi software or its country setting did not allow 5 GHz.",
+            ),
+            (Band::Ghz5, Some(20)) => Some(
+                "Slow network: the Wi-Fi channel is only 20 MHz wide, so files move slower than they could.",
+            ),
+            _ => None,
+        }
+    }
 }
 
 /// A Wi-Fi radio band.
@@ -169,9 +207,24 @@ mod tests {
         let network = Network {
             credentials: new_credentials().unwrap(),
             address: Ipv4Addr::new(10, 42, 0, 1),
-            band: None,
+            radio: None,
         };
         assert!(!format!("{network:?}").contains(&network.credentials.passphrase));
+    }
+
+    #[test]
+    fn the_radio_is_described_and_slowness_is_said() {
+        let radio = |band, channel, width_mhz| Radio {
+            band,
+            channel,
+            width_mhz,
+        };
+        let fast = radio(Band::Ghz5, Some(36), Some(80));
+        assert_eq!(fast.describe(), "5 GHz, channel 36, 80 MHz wide");
+        assert_eq!(fast.warning(), None);
+        assert_eq!(radio(Band::Ghz5, None, None).describe(), "5 GHz");
+        assert!(radio(Band::Ghz2, Some(6), Some(40)).warning().is_some());
+        assert!(radio(Band::Ghz5, Some(36), Some(20)).warning().is_some());
     }
 
     #[test]

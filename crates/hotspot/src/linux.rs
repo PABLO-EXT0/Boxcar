@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{new_credentials, Band, Error, Network};
+use crate::{new_credentials, Band, Error, Network, Radio};
 
 const GUARD: &str = include_str!("guard.sh");
 /// Long, because the person may be typing their password.
@@ -40,6 +40,9 @@ pub trait System {
     fn has(&self, program: &str) -> bool;
     /// The output of an unprivileged command, or `None` if it failed.
     fn run(&self, program: &str, args: &[&str]) -> Option<String>;
+    /// Whether the iwd service is running, which means NetworkManager can
+    /// only make a slow network.
+    fn iwd_running(&self) -> bool;
     fn spawn_helper(&self) -> io::Result<Box<dyn Helper>>;
 }
 
@@ -57,6 +60,16 @@ impl<S: System> Linux<S> {
             return Ok(network.clone());
         }
         let interface = self.find_wifi()?;
+        let mode = if self.system.iwd_running() {
+            for tool in ["hostapd", "iw", "ip"] {
+                if !self.system.has(tool) {
+                    return Err(Error::MissingTool(tool));
+                }
+            }
+            "own"
+        } else {
+            "nm"
+        };
         let credentials = new_credentials()?;
         if self.helper.is_none() {
             let helper = self.system.spawn_helper();
@@ -64,7 +77,7 @@ impl<S: System> Linux<S> {
         }
         let helper = self.helper.as_mut().ok_or(Error::StartFailed)?;
         let command = format!(
-            "start\n{interface}\n{}\n{}\n",
+            "start\n{interface}\n{}\n{}\n{mode}\n",
             credentials.ssid, credentials.passphrase
         );
         // A failed write means the helper has ended; `receive` says why.
@@ -72,17 +85,13 @@ impl<S: System> Linux<S> {
         let error = match answer(helper.as_mut(), START_TIMEOUT) {
             Reply::Line(line) => match line.strip_prefix("ready ") {
                 Some(ready) => {
-                    let (address, band) = ready.split_once(' ').unwrap_or((ready, ""));
-                    match address.parse::<Ipv4Addr>() {
+                    let mut words = ready.split(' ');
+                    match words.next().unwrap_or_default().parse::<Ipv4Addr>() {
                         Ok(address) => {
                             let network = Network {
                                 credentials,
                                 address,
-                                band: match band {
-                                    "5" => Some(Band::Ghz5),
-                                    "2.4" => Some(Band::Ghz2),
-                                    _ => None,
-                                },
+                                radio: radio(words),
                             };
                             self.running = Some(network.clone());
                             return Ok(network);
@@ -192,6 +201,21 @@ impl<S: System> Linux<S> {
     }
 }
 
+/// The "<band> <channel> <width>" at the end of "ready"; 0 is not known.
+fn radio<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Radio> {
+    let band = match words.next()? {
+        "5" => Band::Ghz5,
+        "2.4" => Band::Ghz2,
+        _ => return None,
+    };
+    let mut number = || words.next()?.parse::<u16>().ok().filter(|&n| n > 0);
+    Some(Radio {
+        band,
+        channel: number(),
+        width_mhz: number(),
+    })
+}
+
 /// The helper's answer to a command. A "lost" that crossed the command on the
 /// way is about the network before it.
 fn answer(helper: &mut dyn Helper, timeout: Duration) -> Reply {
@@ -237,6 +261,14 @@ impl System for Real {
             .status
             .success()
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
+    fn iwd_running(&self) -> bool {
+        std::fs::read_dir("/proc").is_ok_and(|processes| {
+            processes.flatten().any(|p| {
+                std::fs::read_to_string(p.path().join("comm")).is_ok_and(|name| name == "iwd\n")
+            })
+        })
     }
 
     fn spawn_helper(&self) -> io::Result<Box<dyn Helper>> {

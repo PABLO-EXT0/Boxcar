@@ -53,7 +53,7 @@ impl<R: Radio> Windows<R> {
                 let network = Network {
                     credentials,
                     address: HOST_ADDRESS,
-                    band: None,
+                    radio: None,
                 };
                 self.running = Some(network.clone());
                 return Ok(network);

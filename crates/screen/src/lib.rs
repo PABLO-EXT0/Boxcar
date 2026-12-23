@@ -108,6 +108,10 @@ pub struct Transfer {
 pub struct Network {
     pub name: String,
     pub password: String,
+    /// Band, channel and width in use, where the system says.
+    pub radio: Option<String>,
+    /// Said plainly when the network is on the slow path.
+    pub warning: Option<String>,
 }
 
 /// Everything the screen shows.

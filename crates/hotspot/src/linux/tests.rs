@@ -21,6 +21,7 @@ struct Fake {
     devices: Option<&'static str>,
     radio: &'static str,
     ap: &'static str,
+    iwd: bool,
 }
 
 struct FakeHelper(Arc<Mutex<Log>>);
@@ -52,6 +53,9 @@ impl System for Fake {
             ["radio", ..] => Some(format!("{}\n", self.radio)),
             _ => Some(format!("{}\n", self.ap)),
         }
+    }
+    fn iwd_running(&self) -> bool {
+        self.iwd
     }
     fn spawn_helper(&self) -> io::Result<Box<dyn Helper>> {
         self.log.lock().unwrap().spawned += 1;
@@ -93,17 +97,19 @@ fn line(text: &str) -> Reply {
 #[test]
 fn starts_stops_and_asks_for_the_password_only_once() {
     let (mut hotspot, log) = hotspot(&[
-        line("ready 10.42.0.1 5"),
+        line("ready 10.42.0.1 5 36 80"),
         line("stopped"),
         line("ready 10.42.0.1"),
     ]);
     let network = hotspot.start().unwrap();
     assert_eq!(network.address, Ipv4Addr::new(10, 42, 0, 1));
-    assert_eq!(network.band, Some(Band::Ghz5));
+    let radio = network.radio.unwrap();
+    assert_eq!(radio.band, Band::Ghz5);
+    assert_eq!((radio.channel, radio.width_mhz), (Some(36), Some(80)));
     assert_eq!(
         log.lock().unwrap().sent[0],
         format!(
-            "start\nwlan0\n{}\n{}\n",
+            "start\nwlan0\n{}\n{}\nnm\n",
             network.credentials.ssid, network.credentials.passphrase
         )
     );
@@ -196,6 +202,33 @@ fn a_stop_that_fails_is_reported_and_closes_the_helper() {
 }
 
 #[test]
+fn a_radio_that_says_little_or_nothing() {
+    let (mut hotspot, _) = hotspot(&[line("ready 10.42.0.1 2.4 0 0")]);
+    let radio = hotspot.start().unwrap().radio.unwrap();
+    assert_eq!(radio.describe(), "2.4 GHz");
+    assert!(radio.warning().is_some());
+}
+
+#[test]
+fn with_iwd_the_helper_runs_the_access_point_itself() {
+    let (mut hotspot, log) = hotspot(&[line("ready 10.77.0.1 5 36 80")]);
+    hotspot.system.iwd = true;
+    hotspot.start().unwrap();
+    assert!(log.lock().unwrap().sent[0].ends_with("\nown\n"));
+}
+
+#[test]
+fn with_iwd_a_missing_program_is_named() {
+    for tool in ["hostapd", "iw", "ip"] {
+        let (mut hotspot, log) = hotspot(&[]);
+        hotspot.system.iwd = true;
+        hotspot.system.missing = Some(tool);
+        assert_eq!(hotspot.start(), Err(Error::MissingTool(tool)));
+        assert_eq!(log.lock().unwrap().spawned, 0);
+    }
+}
+
+#[test]
 fn problems_are_found_before_any_password_prompt() {
     type Break = fn(&mut Fake);
     let cases: [(Break, Error); 9] = [
@@ -223,7 +256,7 @@ fn problems_are_found_before_any_password_prompt() {
 /// The real root script, run without root against fake `nmcli` and `nft`.
 #[cfg(target_os = "linux")]
 mod guard {
-    use std::{fs, os::unix::fs::PermissionsExt};
+    use std::{fs, os::unix::fs::PermissionsExt, sync::OnceLock};
 
     use super::*;
 
@@ -236,6 +269,7 @@ case "$*" in
 *"connection show --active"*) [ -e "$FAKE/nm-down" ] && exit 8; [ -e "$FAKE/active" ] && echo boxcar-hotspot ;;
 *"connection up"*) cat >"$FAKE/secret"; [ -e "$FAKE/fail-up" ] && exit 4; : >"$FAKE/active" ;;
 *"connection down"*) [ -e "$FAKE/stuck" ] || rm -f "$FAKE/active" ;;
+*"device set"*"managed yes"*) [ -e "$FAKE/nm-down" ] && exit 8 ;;
 *IP4.ADDRESS*) echo 10.42.0.1/24 ;;
 esac
 exit 0
@@ -249,6 +283,66 @@ delete) rm "$FAKE/rules" 2>/dev/null ;;
 esac
 "#;
 
+    const IW: &str = r#"#!/bin/sh
+case "$*" in
+*"set type"*) echo "iw $*" >>"$FAKE/calls" ;;
+*info)
+    if [ -e "$FAKE/ap" ]; then
+        width=20
+        grep -q 'HT40' "$FAKE/conf" && width=40
+        grep -q 'vht_oper_chwidth=1' "$FAKE/conf" && width=80
+        channel=$(sed -n 's/^channel=//p' "$FAKE/conf")
+        printf '\tssid %s\n\ttype AP\n\tchannel %s (1 MHz), width: %s MHz, center1: 1 MHz\n' \
+            "$(sed -n 's/^ssid=//p' "$FAKE/conf")" "$channel" "$width"
+    elif [ -e "$FAKE/active" ]; then
+        printf '\ttype AP\n\tchannel 6 (2437 MHz), width: 40 MHz, center1: 2427 MHz\n'
+    fi
+    ;;
+esac
+exit 0
+"#;
+    const IP: &str = r#"#!/bin/sh
+echo "ip $*" >>"$FAKE/calls"
+"#;
+    const HOSTAPD: &str = r#"#!/bin/sh
+echo "hostapd $*" >>"$FAKE/calls"
+cat "$1" >"$FAKE/conf"
+[ -e "$FAKE/no-hostapd" ] && exit 1
+[ -e "$FAKE/no-ax" ] && grep -q ieee80211ax "$FAKE/conf" && exit 1
+[ -e "$FAKE/no-5ghz" ] && grep -q hw_mode=a "$FAKE/conf" && exit 1
+trap 'rm -f "$FAKE/ap"; exit 0' TERM
+echo $$ >"$FAKE/ap"
+while :; do sleep 0.05; done
+"#;
+    const DNSMASQ: &str = r#"#!/bin/sh
+echo "dnsmasq $*" >>"$FAKE/calls"
+trap 'exit 0' TERM
+while :; do sleep 0.05; done
+"#;
+    const IPV6: &str = "net/ipv6/conf/wlan0";
+
+    /// The fake programs, written once: writing a program while another test
+    /// is starting one can make it fail with "text file busy".
+    fn tools() -> &'static PathBuf {
+        static TOOLS: OnceLock<PathBuf> = OnceLock::new();
+        TOOLS.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("boxcar-{}-tools", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            for (tool, text) in [
+                ("nmcli", NMCLI),
+                ("nft", NFT),
+                ("iw", IW),
+                ("ip", IP),
+                ("hostapd", HOSTAPD),
+                ("dnsmasq", DNSMASQ),
+            ] {
+                fs::write(dir.join(tool), text).unwrap();
+                fs::set_permissions(dir.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            dir
+        })
+    }
+
     struct Rig {
         dir: PathBuf,
         helper: Process,
@@ -256,23 +350,25 @@ esac
 
     impl Rig {
         fn new(name: &str, flags: &[&str]) -> Self {
+            tools();
             let dir = std::env::temp_dir().join(format!("boxcar-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
-            for (tool, text) in [("nmcli", NMCLI), ("nft", NFT)] {
-                fs::write(dir.join(tool), text).unwrap();
-                fs::set_permissions(dir.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            fs::create_dir_all(dir.join(IPV6)).unwrap();
+            fs::write(dir.join(IPV6).join("disable_ipv6"), "0\n").unwrap();
             for flag in flags {
                 fs::write(dir.join(flag), "").unwrap();
             }
-            let path = format!("{}:/usr/bin:/bin", dir.display());
+            let path = format!("{}:/usr/bin:/bin", tools().display());
             let mut command = Command::new("/bin/sh");
             command
                 .args(["-c", GUARD])
                 .env("PATH", path)
                 .env("FAKE", &dir)
                 .env("BOXCAR_LOCK", dir.join("lock"))
+                .env("BOXCAR_STATE", dir.join("state"))
+                .env("BOXCAR_SYS", &dir)
+                .env("BOXCAR_WAIT", "30")
                 .env("BOXCAR_WATCH", "0.1");
             let helper = Process::spawn(command).unwrap();
             Self { dir, helper }
@@ -284,7 +380,15 @@ esac
         }
 
         fn start(&mut self) -> Reply {
-            self.ask("start\nwlan0\nBoxcar-test\nsecretpassphrase\n")
+            self.ask("start\nwlan0\nBoxcar-test\nsecretpassphrase\nnm\n")
+        }
+
+        fn start_own(&mut self) -> Reply {
+            self.ask("start\nwlan0\nBoxcar-test\nsecretpassphrase\nown\n")
+        }
+
+        fn read(&self, file: &str) -> String {
+            fs::read_to_string(self.dir.join(file)).unwrap_or_default()
         }
 
         fn has(&self, file: &str) -> bool {
@@ -313,7 +417,7 @@ esac
     #[test]
     fn blocks_first_then_starts_and_removes_in_reverse() {
         let mut rig = Rig::new("order", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         let calls = rig.calls();
         assert!(position(&calls, "nft -f") < position(&calls, "connection up"));
         assert!(!calls.contains("secretpassphrase"));
@@ -329,7 +433,7 @@ esac
     #[test]
     fn takes_everything_down_when_the_app_dies() {
         let mut rig = Rig::new("crash", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         let Rig { dir, helper } = rig;
         drop(helper); // closes both pipes, as a crash would
         wait_until(|| !dir.join("active").exists() && !dir.join("rules").exists());
@@ -353,25 +457,26 @@ esac
     #[test]
     fn uses_5_ghz_and_falls_back_to_2_4() {
         let mut wide = Rig::new("wide", &[]);
-        assert_eq!(wide.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(wide.start(), line("ready 10.42.0.1 2.4 6 40"));
         assert!(wide
             .calls()
             .contains("channel 36 802-11-wireless.channel-width 80"));
 
         // An older NetworkManager does not know the width.
         let mut old = Rig::new("old", &["no-width"]);
-        assert_eq!(old.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(old.start(), line("ready 10.42.0.1 2.4 6 40"));
 
         let mut slow = Rig::new("slow", &["no-5ghz"]);
-        assert_eq!(slow.start(), line("ready 10.42.0.1 2.4"));
-        assert!(slow.calls().contains("channel 149"));
+        assert_eq!(slow.start(), line("ready 10.42.0.1 2.4 6 40"));
+        assert!(slow.calls().contains("channel 44"));
+        assert!(!slow.calls().contains("channel 149"));
         assert!(slow.calls().contains("band bg"));
     }
 
     #[test]
     fn keeps_blocking_if_the_network_will_not_stop() {
         let mut rig = Rig::new("stuck", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         fs::write(rig.dir.join("stuck"), "").unwrap();
         assert_eq!(rig.ask("stop\n"), line("fail stop"));
         assert!(rig.has("rules"));
@@ -383,7 +488,7 @@ esac
     #[test]
     fn takes_the_network_down_if_the_rules_vanish() {
         let mut rig = Rig::new("flush", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         fs::remove_file(rig.dir.join("rules")).unwrap();
         assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
         assert!(!rig.has("active"));
@@ -392,21 +497,21 @@ esac
     #[test]
     fn closes_and_reports_when_the_access_point_goes_down() {
         let mut rig = Rig::new("down", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         // What suspend, Wi-Fi off or choosing another network leave behind.
         fs::remove_file(rig.dir.join("active")).unwrap();
         assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
         assert!(!rig.has("rules"));
         assert!(rig.calls().contains("connection delete"));
         // The same helper starts it again.
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         assert!(rig.has("rules"));
     }
 
     #[test]
     fn reports_but_keeps_blocking_while_networkmanager_is_silent() {
         let mut rig = Rig::new("silent", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
         fs::write(rig.dir.join("nm-down"), "").unwrap();
         assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
         assert!(rig.has("rules"));
@@ -417,7 +522,7 @@ esac
     #[test]
     fn only_one_at_a_time_and_bad_names_are_refused() {
         let mut first = Rig::new("lock", &[]);
-        assert_eq!(first.start(), line("ready 10.42.0.1 5"));
+        assert_eq!(first.start(), line("ready 10.42.0.1 2.4 6 40"));
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", GUARD])
@@ -425,8 +530,108 @@ esac
         let mut second = Process::spawn(command).unwrap();
         assert_eq!(second.receive(Duration::from_secs(20)), line("fail busy"));
         assert_eq!(
-            first.ask("start\nwlan0\" drop; x\nn\np\n"),
+            first.ask("start\nwlan0\" drop; x\nn\np\nnm\n"),
             line("fail start")
         );
+    }
+
+    /// Everything the access point took has been given back.
+    fn given_back(dir: &std::path::Path) -> bool {
+        let calls = fs::read_to_string(dir.join("calls")).unwrap_or_default();
+        !dir.join("state").exists()
+            && !dir.join("ap").exists()
+            && !dir.join("rules").exists()
+            && calls.contains("set type managed")
+            && calls.contains("device set wlan0 managed yes")
+    }
+
+    #[test]
+    fn runs_its_own_access_point_and_gives_the_card_back() {
+        let mut rig = Rig::new("own", &[]);
+        assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
+        let calls = rig.calls();
+        let order = [
+            "nft -f",
+            "device set wlan0 managed no",
+            "set type __ap",
+            "hostapd /dev/stdin",
+            "ip addr add 10.77.0.1/24 dev wlan0",
+            "dnsmasq ",
+        ]
+        .map(|step| position(&calls, step));
+        assert!(order.is_sorted(), "{calls}");
+        assert!(!calls.contains("connection up"));
+        assert!(!calls.contains("secretpassphrase"));
+        assert!(calls.contains("--port=0") && calls.contains("--conf-file=/dev/null"));
+        let conf = rig.read("conf");
+        assert!(conf.contains("wpa_passphrase=secretpassphrase\n"));
+        assert!(conf.contains("ieee80211ax=1") && !conf.contains("country_code"));
+        assert_eq!(rig.read(&format!("{IPV6}/disable_ipv6")), "1\n");
+        assert_eq!(rig.ask("stop\n"), line("stopped"));
+        assert!(given_back(&rig.dir));
+        assert_eq!(rig.read(&format!("{IPV6}/disable_ipv6")), "0\n");
+    }
+
+    #[test]
+    fn steps_down_until_the_card_accepts() {
+        let mut rig = Rig::new("no-ax", &["no-ax"]);
+        assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
+        assert!(!rig.read("conf").contains("ieee80211ax"));
+
+        let mut slow = Rig::new("own-slow", &["no-5ghz"]);
+        assert_eq!(slow.start_own(), line("ready 10.77.0.1 2.4 6 20"));
+    }
+
+    #[test]
+    fn falls_back_to_networkmanager_if_hostapd_will_not_run() {
+        let mut rig = Rig::new("fallback", &["no-hostapd"]);
+        assert_eq!(rig.start_own(), line("ready 10.42.0.1 2.4 6 40"));
+        assert!(rig.has("rules") && !rig.has("state"));
+        let calls = rig.calls();
+        assert!(position(&calls, "managed yes") < position(&calls, "connection up"));
+    }
+
+    #[test]
+    fn gives_the_card_back_when_the_app_dies() {
+        let mut rig = Rig::new("own-crash", &[]);
+        assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
+        let Rig { dir, helper } = rig;
+        drop(helper);
+        wait_until(|| given_back(&dir));
+    }
+
+    #[test]
+    fn gives_the_card_back_when_the_helper_is_killed() {
+        let mut rig = Rig::new("own-killed", &[]);
+        assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
+        rig.helper.child.kill().unwrap();
+        wait_until(|| given_back(&rig.dir));
+    }
+
+    #[test]
+    fn closes_and_reports_when_hostapd_ends() {
+        let mut rig = Rig::new("own-down", &[]);
+        assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
+        let pid = rig.read("ap");
+        assert!(Command::new("kill")
+            .args(["-9", pid.trim()])
+            .status()
+            .unwrap()
+            .success());
+        fs::remove_file(rig.dir.join("ap")).unwrap();
+        assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
+        wait_until(|| given_back(&rig.dir));
+    }
+
+    #[test]
+    fn keeps_blocking_until_the_card_is_given_back() {
+        let mut rig = Rig::new("own-stuck", &[]);
+        assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
+        fs::write(rig.dir.join("nm-down"), "").unwrap();
+        assert_eq!(rig.ask("stop\n"), line("fail stop"));
+        assert!(rig.has("rules") && rig.has("state"));
+        fs::remove_file(rig.dir.join("nm-down")).unwrap();
+        assert_eq!(rig.ask("stop\n"), line("stopped"));
+        assert!(given_back(&rig.dir));
     }
 }

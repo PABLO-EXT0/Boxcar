@@ -8,7 +8,7 @@ import "./test.css";
 
 interface View {
   link: "off" | "waiting" | "connected" | "reconnecting" | "lost";
-  network: { name: string; password: string } | null;
+  network: { name: string; password: string; radio: string | null; warning: string | null } | null;
   code: string | null;
   peer: string | null;
   problem: string | null;
@@ -39,6 +39,8 @@ async function start() {
       <p id="status" role="status"></p>
       <p id="problem" role="alert" hidden></p>
       <p id="drop" hidden></p>
+      <p id="radio" hidden></p>
+      <p id="slow" role="alert" hidden></p>
       <section id="join">
         ${
           phone
@@ -105,6 +107,10 @@ async function start() {
     el("problem").textContent = problem;
     el("drop").hidden = !view.lastDrop;
     el("drop").textContent = `Last drop: ${view.lastDrop}.`;
+    el("radio").hidden = !view.network?.radio;
+    el("radio").textContent = `Wi-Fi network: ${view.network?.radio}.`;
+    el("slow").hidden = !view.network?.warning;
+    el("slow").textContent = view.network?.warning ?? "";
     el("join").hidden = phone ? connected || view.link === "reconnecting" : started;
     el<HTMLButtonElement>("connect").disabled = busy !== "";
     el("details").hidden = phone || !view.network || connected;
