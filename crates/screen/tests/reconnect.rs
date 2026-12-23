@@ -191,6 +191,8 @@ async fn survives_a_cut(from_phone: bool) {
     assert_eq!(p.cable.connections(), 2, "cut once, then reconnected");
     let again = p.cable.carried.lock().unwrap()[1].load(Ordering::SeqCst);
     assert!(again < SIZE, "started over: {again} bytes the second time");
+    // The train on screen is the same one after the drop, on both sides.
+    assert_eq!(p.phone.view().lots[0].id, p.laptop.view().lots[0].id);
     let view = p.phone.view();
     assert_eq!(view.link, Link::On);
     let why = view.last_drop.unwrap();

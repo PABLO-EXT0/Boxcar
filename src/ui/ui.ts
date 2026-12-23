@@ -387,6 +387,8 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   const note = document.body.appendChild(Object.assign(document.createElement("div"), { id: "note", hidden: true }));
   note.setAttribute("role", "status");
   let hidden = "",
+    shownNews = "",
+    newsTimer = 0,
     offered = false;
   function words(s: Snapshot) {
     const phone = me(s) === "phone";
@@ -413,6 +415,16 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     // one line of news above the train: a problem, or how the last trip went
     const news = s.problem ?? s.network?.warning ?? (s.run === "done" ? (s.outcome?.detail ?? "") : "");
     if (news !== hidden) hidden = "";
+    // good news makes way for the train by itself; a problem stays until closed
+    if (news !== shownNews) {
+      shownNews = news;
+      clearTimeout(newsTimer);
+      if (news && !s.problem && !s.network?.warning)
+        newsTimer = window.setTimeout(() => {
+          hidden = news;
+          note.hidden = true;
+        }, 12000);
+    }
     note.hidden = !news || news === hidden;
     note.className = s.problem || s.network?.warning ? "bad" : "";
     paint(note, `<span>${esc(news)}</span><button type="button" class="ib" data-u="hide" aria-label="Hide this">${icon("x", 18)}</button>`);

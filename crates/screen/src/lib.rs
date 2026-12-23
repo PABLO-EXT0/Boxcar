@@ -847,9 +847,20 @@ impl Screen {
                     return None;
                 }
                 if direction == Direction::Receiving {
-                    let cargo = Cargo::received(&manifest, &mut inner.lots_made);
-                    inner.trip = Some(Trip::new(false, cargo, transfer));
-                    inner.outcome = None;
+                    // Carried on after a drop: the train on screen is this one.
+                    if !ours(inner, &transfer) || !inner.trip.as_ref().is_some_and(Trip::running) {
+                        // Both sent at once and the other one goes first: ours
+                        // goes back to waiting.
+                        if let Some(old) = inner.trip.take().filter(|t| t.sending && t.running()) {
+                            if let Some(job) = old.job {
+                                job.stop();
+                            }
+                            inner.draft = old.cargo;
+                        }
+                        let cargo = Cargo::received(&manifest, &mut inner.lots_made);
+                        inner.trip = Some(Trip::new(false, cargo, transfer));
+                        inner.outcome = None;
+                    }
                 } else if !ours(inner, &transfer) {
                     return None;
                 }
@@ -963,10 +974,7 @@ impl Screen {
                             if let Some(job) = t.job {
                                 job.stop();
                             }
-                            let mut cargo = t.cargo;
-                            cargo.lots.extend(std::mem::take(&mut inner.draft).lots);
-                            // (the draft is empty while a trip runs)
-                            inner.draft = cargo;
+                            inner.draft = t.cargo;
                         } else {
                             t.run = Run::Pause;
                             t.stalled = true;
