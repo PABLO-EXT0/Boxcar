@@ -2,18 +2,21 @@ package com.boxcar.files
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -43,6 +46,7 @@ class CreateArgs {
 class StartArgs {
     var title: String = ""
     var text: String = ""
+    var screenOn: Boolean = false
 }
 
 @InvokeArg
@@ -354,6 +358,7 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
     fun startTransfer(invoke: Invoke) {
         val args = invoke.parseArgs(StartArgs::class.java)
         try {
+            keepScreenOn(args.screenOn)
             TransferService.start(activity.applicationContext, args.title, args.text)
             invoke.resolve()
         } catch (e: Exception) {
@@ -370,8 +375,38 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun stopTransfer(invoke: Invoke) {
+        keepScreenOn(false)
         TransferService.stop(activity.applicationContext)
         invoke.resolve()
+    }
+
+    /**
+     * Holds only while the activity is on screen, and the power button still
+     * turns the screen off. It only stops the screen timing out.
+     */
+    private fun keepScreenOn(on: Boolean) {
+        activity.runOnUiThread {
+            if (on) activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    /** What the phone is doing, to explain a dropped link. */
+    @Command
+    fun phoneState(invoke: Invoke) {
+        val power = activity.getSystemService(PowerManager::class.java)
+        val process = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(process)
+        val result = JSObject()
+        result.put("screenOn", power.isInteractive)
+        result.put(
+            "onScreen",
+            process.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND,
+        )
+        result.put("powerSave", power.isPowerSaveMode)
+        result.put("batteryLimited", !power.isIgnoringBatteryOptimizations(activity.packageName))
+        TransferService.error?.let { result.put("serviceError", it) }
+        invoke.resolve(result)
     }
 
     @Command

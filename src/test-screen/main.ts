@@ -7,11 +7,12 @@ import { invoke } from "@tauri-apps/api/core";
 import "./test.css";
 
 interface View {
-  link: "off" | "waiting" | "connected" | "lost";
+  link: "off" | "waiting" | "connected" | "reconnecting" | "lost";
   network: { name: string; password: string } | null;
   code: string | null;
   peer: string | null;
   problem: string | null;
+  lastDrop: string | null;
   transfer: {
     sending: boolean;
     name: string;
@@ -37,6 +38,7 @@ async function start() {
       <h1>Boxcar test</h1>
       <p id="status" role="status"></p>
       <p id="problem" role="alert" hidden></p>
+      <p id="drop" hidden></p>
       <section id="join">
         ${
           phone
@@ -82,7 +84,7 @@ async function start() {
     await refresh();
   }
 
-  let view: View = { link: "off", network: null, code: null, peer: null, problem: null, transfer: null };
+  let view: View = { link: "off", network: null, code: null, peer: null, problem: null, lastDrop: null, transfer: null };
 
   function draw() {
     const connected = view.link === "connected";
@@ -93,13 +95,17 @@ async function start() {
         ? `Connected to the ${view.peer === "Phone" ? "phone" : "computer"}.`
         : view.link === "waiting"
           ? "Waiting for the phone."
-          : view.link === "lost"
+          : view.link === "reconnecting"
+            ? "The link dropped. Reconnecting by itself…"
+            : view.link === "lost"
             ? "Not connected: the link dropped."
             : "Not connected.");
     const problem = failed ?? view.problem;
     el("problem").hidden = !problem;
     el("problem").textContent = problem;
-    el("join").hidden = phone ? connected : started;
+    el("drop").hidden = !view.lastDrop;
+    el("drop").textContent = `Last drop: ${view.lastDrop}.`;
+    el("join").hidden = phone ? connected || view.link === "reconnecting" : started;
     el<HTMLButtonElement>("connect").disabled = busy !== "";
     el("details").hidden = phone || !view.network || connected;
     el("ssid").textContent = view.network?.name ?? "";

@@ -1,9 +1,11 @@
 //! The plain test screen's logic. See `README.md`.
 
+use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use boxcar_engine::{
     Config, Direction, Disconnect, Event, Job, Manifest, NewFile, Refusal, Session, SessionHandle,
@@ -22,9 +24,36 @@ pub struct Platform {
     pub sink: Arc<dyn Sink>,
     /// Where received files end up, for showing: "Download/Boxcar".
     pub folder: String,
-    /// Called with true when files start moving and false when they stop.
-    pub awake: Box<dyn Fn(bool) + Send + Sync>,
+    /// How much the device has to stay awake. Must not block, nor call back
+    /// into the screen.
+    pub awake: Box<dyn Fn(Power) + Send + Sync>,
+    /// Phone: a fresh socket to the computer after a drop, joining its network
+    /// again if need be. `None` on the computer, which only waits.
+    pub redial: Option<Redial>,
+    /// What the system knows about a drop that just happened. May block.
+    pub note: Arc<dyn Fn() -> Option<String> + Send + Sync>,
 }
+
+pub type Redial =
+    Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<TcpStream, String>> + Send>> + Send + Sync>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+    /// No link and not looking for one.
+    Off,
+    /// Linked, or reconnecting: the app must survive the screen going off.
+    Linked,
+    /// Files are moving, or were when the link dropped: keep the screen on too.
+    Moving,
+}
+
+/// The waits before each try to reconnect. After the last one, it gives up.
+const RETRY_SECONDS: [u64; 10] = [1, 2, 3, 5, 8, 13, 20, 30, 30, 30];
+
+/// How long the link may be silent. Phones stall for longer than the engine's
+/// own 10 seconds when the screen is off, and a new connection replaces a dead
+/// one anyway.
+const IDLE: Duration = Duration::from_secs(30);
 
 /// A file picked to be sent.
 pub struct Chosen {
@@ -42,6 +71,8 @@ pub enum Link {
     /// The computer is waiting for the phone.
     Waiting,
     Connected,
+    /// The phone is trying to get the link back.
+    Reconnecting,
     Lost,
 }
 
@@ -89,6 +120,9 @@ pub struct View {
     pub peer: Option<String>,
     pub transfer: Option<Transfer>,
     pub problem: Option<String>,
+    /// Why the link last dropped. Stays after it is back.
+    #[serde(rename = "lastDrop")]
+    pub last_drop: Option<String>,
 }
 
 #[derive(Default)]
@@ -101,6 +135,9 @@ struct Inner {
     window: Option<PairingWindow>,
     /// Kept after a drop, to carry on from the same place.
     job: Option<Job>,
+    /// Changes when a connection is made or given up on purpose, which ends
+    /// any reconnecting that is going on.
+    epoch: u64,
 }
 
 pub struct Screen {
@@ -108,12 +145,19 @@ pub struct Screen {
     inner: Mutex<Inner>,
     /// One connection change at a time.
     changing: tokio::sync::Mutex<()>,
+    retries: Vec<Duration>,
 }
 
 impl Screen {
     pub fn new(platform: Platform) -> Arc<Self> {
+        Self::with_retries(platform, RETRY_SECONDS.map(Duration::from_secs).to_vec())
+    }
+
+    /// `new`, with other waits between tries to reconnect.
+    pub fn with_retries(platform: Platform, retries: Vec<Duration>) -> Arc<Self> {
         Arc::new(Self {
             platform,
+            retries,
             inner: Mutex::default(),
             changing: tokio::sync::Mutex::default(),
         })
@@ -219,12 +263,21 @@ impl Screen {
 
     async fn start(self: &Arc<Self>, stream: SecureStream<TcpStream>, peer: String) {
         let _changing = self.changing.lock().await;
+        self.start_locked(stream, peer).await;
+    }
+
+    /// `start`, with `changing` already held.
+    async fn start_locked(self: &Arc<Self>, stream: SecureStream<TcpStream>, peer: String) {
         self.close_session().await;
+        let config = Config {
+            idle: IDLE,
+            ..Config::default()
+        };
         let (session, events) = Session::start(
             stream,
             self.platform.source.clone(),
             self.platform.sink.clone(),
-            Config::default(),
+            config,
         );
         let generation = {
             let mut inner = self.lock();
@@ -232,9 +285,11 @@ impl Screen {
                 session.send(job.clone());
             }
             inner.session = Some(session);
+            inner.epoch += 1;
             inner.view.link = Link::Connected;
             inner.view.peer = Some(peer);
             inner.view.problem = None;
+            (self.platform.awake)(Power::Linked);
             inner.generation
         };
         tokio::spawn(self.clone().follow(generation, events));
@@ -249,7 +304,74 @@ impl Screen {
         };
         if let Some(old) = old {
             old.close().await;
-            (self.platform.awake)(false);
+        }
+    }
+
+    /// Phone: tries to get the link back until it works, the tries run out, or
+    /// someone connects or leaves. Unfinished sends then carry on by themselves.
+    fn reconnect(self: Arc<Self>, epoch: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            let Some(redial) = &self.platform.redial else {
+                return;
+            };
+            let mut last = String::new();
+            let total = self.retries.len();
+            for (tried, wait) in self.retries.iter().enumerate() {
+                tokio::time::sleep(*wait).await;
+                {
+                    let mut inner = self.lock();
+                    if inner.epoch != epoch {
+                        return;
+                    }
+                    inner.view.problem = Some(format!(
+                        "The link dropped. Reconnecting, try {} of {total}.",
+                        tried + 1
+                    ));
+                }
+                let socket = match redial().await {
+                    Ok(socket) => socket,
+                    Err(e) => {
+                        last = e;
+                        continue;
+                    }
+                };
+                if self.lock().epoch != epoch {
+                    return;
+                }
+                let _ = socket.set_nodelay(true);
+                match boxcar_pairing::connect(socket, &self.platform.identity).await {
+                    Ok(stream) => {
+                        let name = stream.peer().name.clone();
+                        let _changing = self.changing.lock().await;
+                        if self.lock().epoch == epoch {
+                            self.start_locked(stream, name).await;
+                        }
+                        return;
+                    }
+                    Err(e) => last = pairing_problem(&e, true),
+                }
+            }
+            let mut inner = self.lock();
+            if inner.epoch != epoch {
+                return;
+            }
+            inner.view.link = Link::Lost;
+            inner.view.problem = Some(format!(
+                "The phone could not reconnect. {last} Check the network is still started on the computer, then connect again (leave the code empty)."
+            ));
+            (self.platform.awake)(Power::Off);
+        })
+    }
+
+    /// Adds what the system knows about the drop to the reason on screen.
+    async fn add_note(self: Arc<Self>) {
+        let note = self.platform.note.clone();
+        let Ok(Some(note)) = tokio::task::spawn_blocking(move || note()).await else {
+            return;
+        };
+        if let Some(reason) = &mut self.lock().view.last_drop {
+            reason.push_str(". ");
+            reason.push_str(&note);
         }
     }
 
@@ -321,22 +443,69 @@ impl Screen {
             job.stop();
         }
         inner.window = None;
+        inner.epoch += 1;
         inner.view = View::default();
+        (self.platform.awake)(Power::Off);
     }
 
     async fn follow(self: Arc<Self>, generation: u64, mut events: UnboundedReceiver<Event>) {
         let mut track = Track::default();
         while let Some(event) = events.recv().await {
-            let awake = {
-                let mut inner = self.lock();
-                if inner.generation != generation {
-                    return;
-                }
-                track.apply(&mut inner, &self.platform.folder, event)
-            };
-            if let Some(on) = awake {
-                (self.platform.awake)(on);
+            let mut inner = self.lock();
+            if inner.generation != generation {
+                return;
             }
+            if let Event::Disconnected(why) = event {
+                self.dropped(&mut inner, why);
+                return;
+            }
+            if let Some(power) = track.apply(&mut inner, &self.platform.folder, event) {
+                (self.platform.awake)(power);
+            }
+        }
+    }
+
+    fn dropped(self: &Arc<Self>, inner: &mut Inner, why: Disconnect) {
+        let computer = inner.listener.is_some();
+        let retry =
+            !computer && self.platform.redial.is_some() && !matches!(why, Disconnect::Protocol(_));
+        inner.view.link = if computer {
+            Link::Waiting
+        } else if retry {
+            Link::Reconnecting
+        } else {
+            Link::Lost
+        };
+        let mut moving = false;
+        if let Some(t) = &mut inner.view.transfer {
+            t.speed = 0;
+            if t.state == State::Moving {
+                moving = true;
+                t.state = State::Failed;
+                t.message = Some("Interrupted. It carries on from the same place once the two devices connect again.".into());
+            }
+        }
+        inner.view.last_drop = Some(match &why {
+            Disconnect::Lost(reason) => reason.clone(),
+            Disconnect::Protocol(what) => what.clone(),
+            Disconnect::Closed => "the link was closed here".into(),
+        });
+        inner.view.problem = Some(match why {
+            Disconnect::Protocol(what) => format!(
+                "The other device sent something unexpected ({what}). Check both have the same version of Boxcar."
+            ),
+            _ if computer => "The link to the phone dropped. The phone tries to reconnect by itself; keep them close.".into(),
+            _ if retry => "The link dropped. Reconnecting.".into(),
+            _ => "The link between the two devices dropped. Keep them close, then connect again on the phone (leave the code empty).".into(),
+        });
+        (self.platform.awake)(match (retry, moving) {
+            (false, _) => Power::Off,
+            (true, false) => Power::Linked,
+            (true, true) => Power::Moving,
+        });
+        tokio::spawn(self.clone().add_note());
+        if retry {
+            tokio::spawn(self.clone().reconnect(inner.epoch));
         }
     }
 }
@@ -351,8 +520,8 @@ struct Track {
 }
 
 impl Track {
-    /// Returns `Some` when the device should start or stop staying awake.
-    fn apply(&mut self, inner: &mut Inner, folder: &str, event: Event) -> Option<bool> {
+    /// Returns `Some` when the device should stay awake more or less.
+    fn apply(&mut self, inner: &mut Inner, folder: &str, event: Event) -> Option<Power> {
         let view = &mut inner.view;
         match event {
             Event::Started {
@@ -391,7 +560,7 @@ impl Track {
                     message: None,
                 });
                 self.manifest = manifest;
-                return Some(true);
+                return Some(Power::Moving);
             }
             Event::FileStarted { offset, .. } => {
                 if self.began.is_none() {
@@ -445,35 +614,18 @@ impl Track {
                         t.average = (seconds > 0.0).then(|| (moved as f64 / seconds) as u64);
                     }
                 }
-                return Some(false);
+                return Some(Power::Linked);
             }
             Event::Refused { why, .. } => {
                 inner.job = None;
                 view.problem = Some(refusal_problem(&why));
-                return Some(false);
+                return Some(Power::Linked);
             }
-            Event::Disconnected(why) => {
-                view.link = if inner.listener.is_some() {
-                    Link::Waiting
-                } else {
-                    Link::Lost
-                };
-                if let Some(t) = &mut view.transfer {
-                    t.speed = 0;
-                    if t.state == State::Moving {
-                        t.state = State::Failed;
-                        t.message = Some("Interrupted. It carries on from the same place once the two devices connect again.".into());
-                    }
-                }
-                view.problem = Some(match why {
-                    Disconnect::Protocol(what) => format!(
-                        "The other device sent something unexpected ({what}). Check both have the same version of Boxcar."
-                    ),
-                    _ => "The link between the two devices dropped. Keep them close, then connect again on the phone (leave the code empty).".into(),
-                });
-                return Some(false);
-            }
-            Event::Connected | Event::Offer { .. } | Event::Removed { .. } | Event::Paused(_) => {}
+            Event::Connected
+            | Event::Offer { .. }
+            | Event::Removed { .. }
+            | Event::Paused(_)
+            | Event::Disconnected(_) => {}
         }
         None
     }

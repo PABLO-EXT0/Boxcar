@@ -65,9 +65,9 @@ let saved = files.finish(&pending.id)?; // or files.discard(&pending.id)
 
 ```rust
 files.request_notification_permission()?; // optional, Android 13+
-files.start_transfer("Boxcar", "Sending 12 files")?; // while the app is on screen
+files.start_transfer("Boxcar", "Sending 12 files", true)?; // first while on screen; true keeps the screen lit
 files.update_transfer("5 of 12", Some(41))?;
-files.stop_transfer()?; // on done, stop, and failure; not on a short link drop
+files.stop_transfer()?; // when the link is given up; not on a short drop
 ```
 
 On computers these do nothing.

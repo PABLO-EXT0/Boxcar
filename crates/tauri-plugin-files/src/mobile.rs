@@ -13,7 +13,9 @@ use tauri::{
     Runtime,
 };
 
-use crate::{safe_dirs, safe_name, Error, NewFile, PendingFile, Picked, Result, SavedFile};
+use crate::{
+    safe_dirs, safe_name, Error, NewFile, PendingFile, PhoneState, Picked, Result, SavedFile,
+};
 
 const PLUGIN_IDENTIFIER: &str = "com.boxcar.files";
 
@@ -116,9 +118,17 @@ impl<R: Runtime> Files<R> {
         Ok(self.call::<Space>("freeSpace", json!({}))?.bytes)
     }
 
-    /// Starts the foreground service. Call while the app is on screen.
-    pub fn start_transfer(&self, title: &str, text: &str) -> Result<()> {
-        self.run("startTransfer", json!({ "title": title, "text": text }))
+    /// Starts the foreground service, or changes it. The first start must be
+    /// while the app is on screen. `screen_on` stops the screen timing out.
+    pub fn start_transfer(&self, title: &str, text: &str, screen_on: bool) -> Result<()> {
+        self.run(
+            "startTransfer",
+            json!({ "title": title, "text": text, "screenOn": screen_on }),
+        )
+    }
+
+    pub fn phone_state(&self) -> Result<PhoneState> {
+        self.call("phoneState", json!({}))
     }
 
     /// Changes the notification. `None` shows an endless bar.

@@ -20,6 +20,8 @@ fn device(dir: &Path, name: &str) -> Arc<Screen> {
         sink: store,
         folder: "received".into(),
         awake: Box::new(|_| {}),
+        redial: None,
+        note: Arc::new(|| None),
     })
 }
 

@@ -35,10 +35,12 @@ class TransferService : Service() {
             )
         } catch (e: Exception) {
             Log.e("Boxcar", "Cannot run in the foreground", e)
+            error = e.message ?: e.toString()
             stopSelf()
             return START_NOT_STICKY
         }
         running = true
+        error = null
         // Stopped before it had started: Android insists on startForeground first.
         if (!wanted) {
             running = false
@@ -90,6 +92,9 @@ class TransferService : Service() {
         private const val CHANNEL = "transfer"
         private var wanted = false
         private var running = false
+        /** Why the last start failed, if it did. */
+        var error: String? = null
+            private set
         private var title = ""
         private var text = ""
         private var percent = -1
@@ -99,6 +104,11 @@ class TransferService : Service() {
             text = newText
             percent = -1
             wanted = true
+            // Already up: only the words change.
+            if (running) {
+                update(context, newText, -1)
+                return
+            }
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "Transfers", NotificationManager.IMPORTANCE_LOW),
             )

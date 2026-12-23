@@ -4,16 +4,31 @@ use std::fs::File;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use boxcar_engine::{PartFile, PartId, Sink, Source, SourceFile, StdStore};
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{Chosen, Platform, Screen};
+use boxcar_screen::{Chosen, Platform, Power, Redial, Screen};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_files::{Destination, FilesExt, NewFile};
-use tauri_plugin_link::{JoinRequest, LinkExt, LinkInfo};
+use tauri_plugin_link::{JoinRequest, LinkExt, LinkInfo, Status};
 use tokio::net::{TcpSocket, TcpStream};
+
+/// The network last joined, to join it again after a drop. Kept in memory only.
+#[derive(Clone, Default)]
+pub struct Joined(Arc<Mutex<Option<JoinRequest>>>);
+
+impl Joined {
+    fn set(&self, request: &JoinRequest) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(request.clone());
+    }
+
+    fn get(&self) -> Option<JoinRequest> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
 
 struct Picked(AppHandle);
 
@@ -88,7 +103,8 @@ pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>>
     let private = StdStore::new(root.clone());
     // Anything left from a transfer that was never carried on.
     let _ = private.clean_older_than(Duration::from_secs(7 * 24 * 3600));
-    let awake = app.clone();
+    let joined = Joined::default();
+    app.manage(joined.clone());
     Ok(Platform {
         identity: Store::open(data.join("identity.json"), "Phone")?,
         source: Arc::new(Picked(app.clone())),
@@ -98,20 +114,81 @@ pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>>
             root,
         }),
         folder: "Download/Boxcar".into(),
-        awake: Box::new(move |on| {
-            let app = awake.clone();
-            // The files plugin must not be called from the main thread.
-            tauri::async_runtime::spawn_blocking(move || {
-                // Only keeps the transfer going with the screen off, so a
-                // refusal is not worth stopping for.
-                let _ = if on {
-                    app.files().start_transfer("Boxcar", "Moving a file")
-                } else {
-                    app.files().stop_transfer()
-                };
-            });
-        }),
+        awake: awake(app.clone()),
+        redial: Some(redial(app.clone(), joined)),
+        note: {
+            let app = app.clone();
+            Arc::new(move || note(&app))
+        },
     })
+}
+
+/// One thread makes the calls, so that they arrive in order: the files plugin
+/// must not be called from the main thread, and `awake` must not block.
+fn awake(app: AppHandle) -> Box<dyn Fn(Power) + Send + Sync> {
+    let (tx, rx) = mpsc::channel::<Power>();
+    std::thread::spawn(move || {
+        for power in rx {
+            // A refusal is not worth stopping for: the transfer runs while the
+            // app is on screen, and a drop reports why the service did not.
+            let _ = match power {
+                Power::Off => app.files().stop_transfer(),
+                Power::Linked => {
+                    app.files()
+                        .start_transfer("Boxcar", "Connected to the computer", false)
+                }
+                Power::Moving => app.files().start_transfer("Boxcar", "Moving a file", true),
+            };
+        }
+    });
+    Box::new(move |power| {
+        let _ = tx.send(power);
+    })
+}
+
+fn redial(app: AppHandle, joined: Joined) -> Redial {
+    Box::new(move || {
+        let (app, request) = (app.clone(), joined.get());
+        Box::pin(async move {
+            let mut request = request.ok_or("Connect again by hand.")?;
+            request.timeout_ms = Some(20_000);
+            let link = app
+                .link()
+                .join(request)
+                .await
+                .map_err(|e| join_problem(e.code(), &e.to_string()))?;
+            reach(&app, &link).await
+        })
+    })
+}
+
+/// What Android says about a drop that just happened.
+fn note(app: &AppHandle) -> Option<String> {
+    let mut parts = Vec::new();
+    if app.link().status() == Status::Lost {
+        parts.push("Android ended the Wi-Fi connection to the computer".to_owned());
+    }
+    if let Ok(phone) = app.files().phone_state() {
+        let screen = if phone.screen_on { "on" } else { "off" };
+        let front = if phone.on_screen {
+            "in front"
+        } else {
+            "in the background"
+        };
+        parts.push(format!("The screen was {screen} and Boxcar was {front}"));
+        if phone.power_save {
+            parts.push("Battery saver is on".into());
+        }
+        if phone.battery_limited {
+            parts.push("Battery optimization applies to Boxcar".into());
+        }
+        if let Some(e) = phone.service_error {
+            parts.push(format!(
+                "Boxcar could not stay running in the background ({e})"
+            ));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
 }
 
 /// Joins the computer's network, then pairs (with `code`) or connects again
@@ -130,14 +207,16 @@ pub async fn test_connect(
         asking.files().request_notification_permission()
     })
     .await;
+    let request = JoinRequest {
+        ssid: name.trim().to_owned(),
+        passphrase: password.chars().filter(|c| !c.is_whitespace()).collect(),
+        bssid: None,
+        timeout_ms: None,
+    };
+    app.state::<Joined>().set(&request);
     let link = app
         .link()
-        .join(JoinRequest {
-            ssid: name.trim().to_owned(),
-            passphrase: password.chars().filter(|c| !c.is_whitespace()).collect(),
-            bssid: None,
-            timeout_ms: None,
-        })
+        .join(request)
         .await
         .map_err(|e| join_problem(e.code(), &e.to_string()))?;
     let socket = reach(&app, &link).await?;

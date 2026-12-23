@@ -21,6 +21,8 @@ pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>>
         sink: store,
         folder: downloads.display().to_string(),
         awake: Box::new(|_| {}),
+        redial: None,
+        note: Arc::new(|| None),
     })
 }
 

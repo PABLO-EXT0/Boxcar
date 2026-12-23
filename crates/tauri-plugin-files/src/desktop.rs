@@ -78,7 +78,7 @@ impl<R: Runtime> Files<R> {
     }
 
     /// Nothing to do on a computer.
-    pub fn start_transfer(&self, _title: &str, _text: &str) -> Result<()> {
+    pub fn start_transfer(&self, _title: &str, _text: &str, _screen_on: bool) -> Result<()> {
         Ok(())
     }
 
@@ -90,6 +90,11 @@ impl<R: Runtime> Files<R> {
     /// Nothing to do on a computer.
     pub fn stop_transfer(&self) -> Result<()> {
         Ok(())
+    }
+
+    /// Android only.
+    pub fn phone_state(&self) -> Result<crate::PhoneState> {
+        Err(Error::Unsupported)
     }
 
     /// Nothing to ask on a computer.

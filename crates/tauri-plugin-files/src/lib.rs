@@ -67,6 +67,20 @@ pub struct NewFile {
     pub destination: Destination,
 }
 
+/// What the phone was doing, to explain a dropped link.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PhoneState {
+    pub screen_on: bool,
+    /// The app itself is in front, not just its service.
+    pub on_screen: bool,
+    pub power_save: bool,
+    /// Android's battery optimization applies to the app.
+    pub battery_limited: bool,
+    /// Why the foreground service could not start.
+    pub service_error: Option<String>,
+}
+
 /// A file being received. It is hidden or marked partial until
 /// `finish` is called.
 #[derive(Debug)]
