@@ -1,5 +1,13 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "What the interface may ask of the link plugin."
-permissions = []
+description = "Join and leave the laptop's network, and hear what happens to the link."
+permissions = [
+  "allow-join",
+  "allow-leave",
+  "allow-status",
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-check-permissions",
+  "allow-request-permissions",
+]

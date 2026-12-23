@@ -1,11 +1,15 @@
 //! The phone side of the link: joins the Wi-Fi network the laptop makes.
 //!
-//! A stub: nothing is joined yet. On computers there is nothing to join.
+//! See the README. On computers there is nothing to join.
 
 use tauri::{
     plugin::{Builder, TauriPlugin},
     Manager, Runtime,
 };
+
+mod commands;
+mod error;
+mod state;
 
 #[cfg(not(target_os = "android"))]
 mod desktop;
@@ -17,11 +21,8 @@ pub use desktop::Link;
 #[cfg(target_os = "android")]
 pub use mobile::Link;
 
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("joining a network is only possible on Android")]
-    Unsupported,
-}
+pub use error::Error;
+pub use state::{JoinRequest, LinkEvent, LinkInfo, Status};
 
 /// Reaches the plugin from an `AppHandle` or a window.
 pub trait LinkExt<R: Runtime> {
@@ -35,7 +36,13 @@ impl<R: Runtime, T: Manager<R>> LinkExt<R> for T {
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    // Commands not listed here (the listener and permission ones) go to Kotlin.
     Builder::new("link")
+        .invoke_handler(tauri::generate_handler![
+            commands::join,
+            commands::leave,
+            commands::status
+        ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]
             app.manage(mobile::init(api)?);
