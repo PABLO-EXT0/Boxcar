@@ -63,6 +63,15 @@ impl<R: Radio> Windows<R> {
         Err(Error::NoAddress)
     }
 
+    /// True once, when a running network has gone down by itself.
+    pub fn lost(&mut self) -> bool {
+        if self.running.is_none() || self.radio.is_up() {
+            return false;
+        }
+        let _ = self.stop();
+        true
+    }
+
     pub fn stop(&mut self) -> Result<(), Error> {
         if self.running.take().is_none() {
             return Ok(());
@@ -138,6 +147,18 @@ mod tests {
         let first = hotspot.start().unwrap();
         hotspot.radio.up = false;
         assert_ne!(hotspot.start().unwrap(), first);
+    }
+
+    #[test]
+    fn a_network_that_dropped_is_reported_once() {
+        let mut hotspot = hotspot(Fake::default());
+        assert!(!hotspot.lost());
+        hotspot.start().unwrap();
+        assert!(!hotspot.lost());
+        hotspot.radio.up = false;
+        assert!(hotspot.lost());
+        assert!(!hotspot.lost());
+        assert_eq!(hotspot.radio.stops, 1);
     }
 
     #[test]

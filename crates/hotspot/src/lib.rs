@@ -98,6 +98,16 @@ impl Hotspot {
         let mut session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
         session.as_mut().map_or(Ok(()), Session::stop)
     }
+
+    /// True once, when a running network has gone down by itself (suspend,
+    /// Wi-Fi switched off, another network chosen). Ask about once a second
+    /// while it runs. Never waits: false while a start or stop is under way.
+    pub fn lost(&self) -> bool {
+        match SESSION.try_lock() {
+            Ok(mut session) => session.as_mut().is_some_and(Session::lost),
+            Err(_) => false,
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -108,6 +118,10 @@ impl Hotspot {
 
     pub fn stop(&self) -> Result<(), Error> {
         Ok(())
+    }
+
+    pub fn lost(&self) -> bool {
+        false
     }
 }
 

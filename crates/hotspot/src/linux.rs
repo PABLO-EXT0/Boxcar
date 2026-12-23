@@ -52,12 +52,9 @@ pub struct Linux<S> {
 
 impl<S: System> Linux<S> {
     pub fn start(&mut self) -> Result<Network, Error> {
+        self.lost();
         if let Some(network) = &self.running {
-            // A helper that says nothing and has not ended is still on guard.
-            match self.helper.as_mut().map(|h| h.receive(Duration::ZERO)) {
-                Some(Reply::TimedOut) => return Ok(network.clone()),
-                _ => self.forget(),
-            }
+            return Ok(network.clone());
         }
         let interface = self.find_wifi()?;
         let credentials = new_credentials()?;
@@ -72,7 +69,7 @@ impl<S: System> Linux<S> {
         );
         // A failed write means the helper has ended; `receive` says why.
         let _ = helper.send(&command);
-        let error = match helper.receive(START_TIMEOUT) {
+        let error = match answer(helper.as_mut(), START_TIMEOUT) {
             Reply::Line(line) => match line.strip_prefix("ready ") {
                 Some(address) => match address.parse::<Ipv4Addr>() {
                     Ok(address) => {
@@ -115,12 +112,32 @@ impl<S: System> Linux<S> {
             return Err(Error::StopFailed);
         };
         let _ = helper.send("stop\n");
-        match helper.receive(STOP_TIMEOUT) {
+        match answer(helper.as_mut(), STOP_TIMEOUT) {
             Reply::Line(line) if line == "stopped" => Ok(()),
             _ => {
                 // Closing its input makes the helper try once more.
                 self.forget();
                 Err(Error::StopFailed)
+            }
+        }
+    }
+
+    /// True once, when a running network has gone down by itself. Never waits.
+    pub fn lost(&mut self) -> bool {
+        if self.running.is_none() {
+            return false;
+        }
+        // A helper that says nothing and has not ended is still on guard.
+        match self.helper.as_mut().map(|h| h.receive(Duration::ZERO)) {
+            Some(Reply::TimedOut) => false,
+            // The helper stays, so the password is not asked again.
+            Some(Reply::Line(line)) if line == "lost" => {
+                self.running = None;
+                true
+            }
+            _ => {
+                self.forget();
+                true
             }
         }
     }
@@ -162,6 +179,17 @@ impl<S: System> Linux<S> {
             })
             .map(|name| name.to_string())
             .ok_or(Error::NotCapable)
+    }
+}
+
+/// The helper's answer to a command. A "lost" that crossed the command on the
+/// way is about the network before it.
+fn answer(helper: &mut dyn Helper, timeout: Duration) -> Reply {
+    loop {
+        match helper.receive(timeout) {
+            Reply::Line(line) if line == "lost" => {}
+            reply => return reply,
+        }
     }
 }
 

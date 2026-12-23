@@ -5,7 +5,7 @@
 #
 # Commands on stdin: "start" followed by three lines (interface, network name,
 # passphrase), or "stop". Answers on stdout: "ready <ip>", "stopped",
-# "fail <reason>". Nothing from stdin is ever run as code, and the passphrase is
+# "fail <reason>"; and "lost", unasked, if the network goes down by itself. Nothing from stdin is ever run as code, and the passphrase is
 # never an argument of a program.
 export LC_ALL=C
 trap '' PIPE
@@ -62,12 +62,41 @@ table inet $TABLE {
 RULES
 }
 
-# Something else (a firewall service restarting) can flush the rules. If they
-# go, the network goes too.
+# False only if NetworkManager answers and the network is not among the active
+# ones, or if it has not answered for several looks in a row.
+still_up() {
+    if active=$(nmcli -t -f NAME connection show --active 2>/dev/null); then
+        unanswered=0
+        printf '%s\n' "$active" | grep -qx "$NAME"
+    else
+        unanswered=$((unanswered + 1))
+        [ "$unanswered" -lt 5 ]
+    fi
+}
+
+# Suspend, Wi-Fi switched off or another network chosen take the access point
+# down; a firewall service restarting can flush the rules. Either way the
+# network is closed, the rules come out once it is down, and the app is told.
 watch() {
+    unanswered=0
     while sleep "${BOXCAR_WATCH:-1}"; do
-        blocked && continue
-        nmcli connection down id "$NAME" >/dev/null 2>&1
+        # If the helper was killed, only keep internet blocked: cleaning up
+        # could now take apart a newer helper's network.
+        if ! kill -0 "$$" 2>/dev/null; then
+            exec >/dev/null
+            blocked && continue
+            nmcli connection down id "$NAME" >/dev/null 2>&1
+            break
+        fi
+        still_up && blocked && continue
+        close_network
+        closed=$?
+        say "lost"
+        # The network may still be up: keep the rules and keep trying.
+        while [ "$closed" -ne 0 ] && sleep "${BOXCAR_WATCH:-1}" && kill -0 "$$" 2>/dev/null; do
+            close_network
+            closed=$?
+        done
         break
     done
 }
@@ -114,9 +143,10 @@ open_network() {
         close_network
         say "fail address"
     else
-        watch </dev/null >/dev/null 2>&1 9>&- &
-        WATCH=$!
         say "ready $address"
+        # Keeps stdout, to say "lost".
+        watch </dev/null 2>/dev/null 9>&- &
+        WATCH=$!
     fi
 }
 

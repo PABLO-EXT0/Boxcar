@@ -9,6 +9,7 @@ let network = boxcar_hotspot::Hotspot.start()?; // Network
 network.credentials.ssid;        // "Boxcar-xxxx"
 network.credentials.passphrase;  // 16 characters, new on every start; `Debug` hides it
 network.address;                 // this computer's Ipv4Addr on the network
+boxcar_hotspot::Hotspot.lost();  // true once, if it went down by itself
 boxcar_hotspot::Hotspot.stop()?;
 ```
 
@@ -16,7 +17,7 @@ boxcar_hotspot::Hotspot.stop()?;
 - Both calls block (on Linux, `start` may wait for a password). Call them with `spawn_blocking`.
 - `Error`'s `Display` text is plain language, meant to be shown as it is.
 - If the app exits or crashes, the network comes down without further help.
-- `start` returning is not a promise that the link stays up. Treat a lost connection as the link dropping, then call `start` again. A restarted network has a new name and passphrase.
+- `start` returning is not a promise that the link stays up. Ask `lost` about once a second while it runs; after `true`, call `start` again. A restarted network has a new name and passphrase.
 - Nothing is logged.
 
 ## Linux
@@ -27,7 +28,7 @@ Checks that need no rights run first. Then `src/guard.sh` is run as root through
 
 1. loads the nftables table `inet boxcar_hotspot`, which drops all forwarding to and from the Wi-Fi interface, and DNS questions from it (NetworkManager would otherwise pass them on);
 2. only then brings the network up, and refuses (`CannotBlockInternet`) if the rules are not there;
-3. takes the network down if the rules disappear (checked every second);
+3. closes the network if the rules disappear, or if NetworkManager no longer lists it as active (suspend, Wi-Fi off, another network chosen), then removes the rules and says `lost` (checked every second). While it cannot confirm that the network is down, the rules stay;
 4. on `stop`, or when the app's end of the pipe closes, takes the network down and only then removes the rules. If the network will not stop, the rules stay.
 
 If the helper itself is killed, the rules stay in place (internet stays blocked) and the next `start` cleans up.

@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use boxcar_engine::StdStore;
 use boxcar_hotspot::Hotspot;
@@ -46,7 +47,25 @@ pub async fn test_connect(
         screen.set_network(None);
         return Err(e);
     }
+    watch_network(Arc::clone(&screen), network.credentials.ssid);
     Ok(())
+}
+
+/// Tells the screen if the network goes down by itself. Ends once the screen no
+/// longer shows this network.
+fn watch_network(screen: Arc<Screen>, name: String) {
+    tauri::async_runtime::spawn(async move {
+        while screen.view().network.is_some_and(|n| n.name == name) {
+            if Hotspot.lost() {
+                screen.disconnect().await;
+                screen.set_problem(Some(
+                    "The Wi-Fi network went down (the computer slept, Wi-Fi was switched off or another network was chosen). Start it again.".into(),
+                ));
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    });
 }
 
 fn sentence(text: &str) -> String {

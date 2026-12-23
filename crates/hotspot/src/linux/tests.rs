@@ -132,6 +132,40 @@ fn a_dead_helper_is_replaced() {
 }
 
 #[test]
+fn a_network_that_went_down_is_reported_once_without_a_new_password() {
+    let (mut hotspot, log) = hotspot(&[
+        line("ready 10.42.0.1"),
+        Reply::TimedOut,
+        line("lost"),
+        line("ready 10.42.0.1"),
+    ]);
+    assert!(!hotspot.lost());
+    let first = hotspot.start().unwrap();
+    assert!(!hotspot.lost());
+    assert!(hotspot.lost());
+    assert!(!hotspot.lost());
+    assert_eq!(hotspot.stop(), Ok(()));
+    assert_ne!(hotspot.start().unwrap(), first);
+    assert_eq!(log.lock().unwrap().spawned, 1);
+    assert_eq!(log.lock().unwrap().sent.len(), 2);
+}
+
+#[test]
+fn a_helper_that_ended_means_the_network_is_lost() {
+    let (mut hotspot, log) = hotspot(&[line("ready 10.42.0.1"), Reply::Closed(None)]);
+    hotspot.start().unwrap();
+    assert!(hotspot.lost());
+    assert_eq!(log.lock().unwrap().dropped, 1);
+}
+
+#[test]
+fn a_late_lost_does_not_pass_for_an_answer() {
+    let (mut hotspot, _) = hotspot(&[line("ready 10.42.0.1"), line("lost"), line("stopped")]);
+    hotspot.start().unwrap();
+    assert_eq!(hotspot.stop(), Ok(()));
+}
+
+#[test]
 fn failures_have_their_own_reason() {
     for (reply, error) in [
         (line("fail firewall"), Error::CannotBlockInternet),
@@ -325,7 +359,33 @@ esac
         let mut rig = Rig::new("flush", &[]);
         assert_eq!(rig.start(), line("ready 10.42.0.1"));
         fs::remove_file(rig.dir.join("rules")).unwrap();
-        wait_until(|| !rig.has("active"));
+        assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
+        assert!(!rig.has("active"));
+    }
+
+    #[test]
+    fn closes_and_reports_when_the_access_point_goes_down() {
+        let mut rig = Rig::new("down", &[]);
+        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        // What suspend, Wi-Fi off or choosing another network leave behind.
+        fs::remove_file(rig.dir.join("active")).unwrap();
+        assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
+        assert!(!rig.has("rules"));
+        assert!(rig.calls().contains("connection delete"));
+        // The same helper starts it again.
+        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert!(rig.has("rules"));
+    }
+
+    #[test]
+    fn reports_but_keeps_blocking_while_networkmanager_is_silent() {
+        let mut rig = Rig::new("silent", &[]);
+        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        fs::write(rig.dir.join("nm-down"), "").unwrap();
+        assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
+        assert!(rig.has("rules"));
+        fs::remove_file(rig.dir.join("nm-down")).unwrap();
+        wait_until(|| !rig.has("rules") && !rig.has("active"));
     }
 
     #[test]
