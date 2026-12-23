@@ -1,0 +1,393 @@
+package com.boxcar.files
+
+import android.Manifest
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.Permission
+import app.tauri.annotation.PermissionCallback
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import java.util.concurrent.Executors
+
+@InvokeArg
+class IdArgs {
+    lateinit var id: String
+}
+
+@InvokeArg
+class CreateArgs {
+    var dirs: Array<String> = arrayOf()
+    lateinit var name: String
+    var destination: String = "auto"
+}
+
+@InvokeArg
+class StartArgs {
+    var title: String = ""
+    var text: String = ""
+}
+
+@InvokeArg
+class UpdateArgs {
+    var text: String = ""
+    var percent: Int = -1
+}
+
+private const val APP_FOLDER = "Boxcar"
+
+@TauriPlugin(
+    permissions = [
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")
+    ]
+)
+class FilesPlugin(private val activity: Activity) : Plugin(activity) {
+    // Commands arrive on the main thread; anything that touches storage leaves it.
+    private val io = Executors.newSingleThreadExecutor()
+    private val resolver get() = activity.contentResolver
+    private var picking = false
+
+    private fun background(invoke: Invoke, work: () -> JSObject) {
+        io.execute {
+            try {
+                invoke.resolve(work())
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    // Picking
+
+    @Command
+    fun pickFiles(invoke: Invoke) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        pick(invoke, intent, "filesPicked")
+    }
+
+    @Command
+    fun pickFolder(invoke: Invoke) {
+        pick(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "folderPicked")
+    }
+
+    private fun pick(invoke: Invoke, intent: Intent, callback: String) {
+        if (picking) {
+            invoke.reject("A picker is already open")
+            return
+        }
+        // Only what is on the phone: cloud files need the internet.
+        intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+        picking = true
+        try {
+            startActivityForResult(invoke, intent, callback)
+        } catch (e: Exception) {
+            picking = false
+            invoke.reject(e.message ?: e.toString())
+        }
+    }
+
+    @ActivityCallback
+    fun filesPicked(invoke: Invoke, result: ActivityResult) {
+        picking = false
+        val data = result.data.takeIf { result.resultCode == Activity.RESULT_OK }
+        val uris = mutableListOf<Uri>()
+        val clip = data?.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri)
+        } else {
+            data?.data?.let { uris.add(it) }
+        }
+        background(invoke) {
+            val files = JSArray()
+            var skipped = 0
+            for (uri in uris) {
+                try {
+                    val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                    resolver.query(uri, columns, null, null, null)!!.use {
+                        check(it.moveToFirst())
+                        val size = if (it.isNull(1)) null else it.getLong(1)
+                        files.put(entry(uri, it.getString(0), listOf(), size))
+                    }
+                } catch (e: Exception) {
+                    skipped++
+                }
+            }
+            picked(files, skipped)
+        }
+    }
+
+    @ActivityCallback
+    fun folderPicked(invoke: Invoke, result: ActivityResult) {
+        picking = false
+        val tree = result.data?.data.takeIf { result.resultCode == Activity.RESULT_OK }
+        background(invoke) {
+            if (tree == null) picked(JSArray(), 0) else walk(tree)
+        }
+    }
+
+    private fun walk(tree: Uri): JSObject {
+        val rootId = DocumentsContract.getTreeDocumentId(tree)
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
+        val rootName = resolver
+            .query(root, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)!!
+            .use {
+                check(it.moveToFirst()) { "The folder cannot be read" }
+                it.getString(0)
+            }
+
+        val files = JSArray()
+        var skipped = 0
+        val folders = ArrayDeque<Pair<String, List<String>>>()
+        folders.add(rootId to listOf(rootName))
+        val columns = arrayOf(
+            Document.COLUMN_DOCUMENT_ID,
+            Document.COLUMN_DISPLAY_NAME,
+            Document.COLUMN_MIME_TYPE,
+            Document.COLUMN_SIZE,
+            Document.COLUMN_FLAGS,
+        )
+        while (folders.isNotEmpty()) {
+            val (folder, dirs) = folders.removeFirst()
+            try {
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, folder)
+                resolver.query(children, columns, null, null, null)!!.use {
+                    while (it.moveToNext()) {
+                        val id = it.getString(0)
+                        val name = it.getString(1)
+                        when {
+                            it.getString(2) == Document.MIME_TYPE_DIR ->
+                                folders.add(id to dirs + name)
+                            // A virtual document has no bytes to send.
+                            it.getInt(4) and Document.FLAG_VIRTUAL_DOCUMENT != 0 -> skipped++
+                            else -> {
+                                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                                val size = if (it.isNull(3)) null else it.getLong(3)
+                                files.put(entry(uri, name, dirs, size))
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                skipped++
+            }
+        }
+        return picked(files, skipped)
+    }
+
+    private fun entry(uri: Uri, name: String, dirs: List<String>, size: Long?): JSObject {
+        val folders = JSArray()
+        dirs.forEach { folders.put(it) }
+        val file = JSObject()
+        file.put("id", uri.toString())
+        file.put("name", name)
+        file.put("dirs", folders)
+        if (size != null) file.put("size", size)
+        return file
+    }
+
+    private fun picked(files: JSArray, skipped: Int): JSObject {
+        val result = JSObject()
+        result.put("files", files)
+        result.put("skipped", skipped)
+        return result
+    }
+
+    // Reading and saving
+
+    /** Opens a descriptor and gives it away: Rust closes it. */
+    private fun open(uri: Uri, mode: String): JSObject {
+        val descriptor = resolver.openFileDescriptor(uri, mode)
+            ?: throw IllegalStateException("The file cannot be opened")
+        val result = JSObject()
+        result.put("fd", descriptor.detachFd())
+        result.put("id", uri.toString())
+        return result
+    }
+
+    @Command
+    fun openRead(invoke: Invoke) {
+        val args = invoke.parseArgs(IdArgs::class.java)
+        background(invoke) { open(Uri.parse(args.id), "r") }
+    }
+
+    @Command
+    fun reopen(invoke: Invoke) {
+        val args = invoke.parseArgs(IdArgs::class.java)
+        background(invoke) { open(ownUri(args.id), "rw") }
+    }
+
+    @Command
+    fun create(invoke: Invoke) {
+        val args = invoke.parseArgs(CreateArgs::class.java)
+        background(invoke) {
+            val extension = args.name.substringAfterLast('.', "").lowercase()
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                ?: "application/octet-stream"
+            val toGallery = when (args.destination) {
+                "downloads" -> false
+                "gallery" -> true
+                else -> args.dirs.isEmpty()
+            }
+            val volume = MediaStore.VOLUME_EXTERNAL_PRIMARY
+            val (collection, base) = when {
+                toGallery && mime.startsWith("image/") ->
+                    MediaStore.Images.Media.getContentUri(volume) to Environment.DIRECTORY_PICTURES
+                toGallery && mime.startsWith("video/") ->
+                    MediaStore.Video.Media.getContentUri(volume) to Environment.DIRECTORY_MOVIES
+                else ->
+                    MediaStore.Downloads.getContentUri(volume) to Environment.DIRECTORY_DOWNLOADS
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, args.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    (listOf(base, APP_FOLDER) + args.dirs).joinToString("/") + "/",
+                )
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            // MediaStore picks "name (1)" itself, but gives up after 32 of one name.
+            val uri = try {
+                resolver.insert(collection, values)!!
+            } catch (e: Exception) {
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, stamped(args.name))
+                resolver.insert(collection, values)
+                    ?: throw IllegalStateException("The file cannot be created")
+            }
+            try {
+                open(uri, "rw")
+            } catch (e: Exception) {
+                resolver.delete(uri, null, null)
+                throw e
+            }
+        }
+    }
+
+    @Command
+    fun finish(invoke: Invoke) {
+        val args = invoke.parseArgs(IdArgs::class.java)
+        background(invoke) {
+            val uri = ownUri(args.id)
+            val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
+            val updated = try {
+                resolver.update(uri, values, null, null)
+            } catch (e: Exception) {
+                // The name was taken while this file was on its way.
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, stamped(nameAndPath(uri).first))
+                resolver.update(uri, values, null, null)
+            }
+            check(updated == 1) { "The received file is gone" }
+            val (name, path) = nameAndPath(uri)
+            val result = JSObject()
+            result.put("name", name)
+            result.put("location", path.trimEnd('/'))
+            result
+        }
+    }
+
+    @Command
+    fun discard(invoke: Invoke) {
+        val args = invoke.parseArgs(IdArgs::class.java)
+        background(invoke) {
+            resolver.delete(ownUri(args.id), null, null)
+            JSObject()
+        }
+    }
+
+    /** Writing and deleting are only for files this plugin created. */
+    private fun ownUri(id: String): Uri {
+        val uri = Uri.parse(id)
+        require(uri.authority == MediaStore.AUTHORITY) { "Not a received file" }
+        return uri
+    }
+
+    private fun nameAndPath(uri: Uri): Pair<String, String> {
+        val columns = arrayOf(
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH,
+        )
+        return resolver.query(uri, columns, null, null, null)!!.use {
+            check(it.moveToFirst()) { "The received file is gone" }
+            it.getString(0) to it.getString(1)
+        }
+    }
+
+    private fun stamped(name: String): String {
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        return name.substring(0, dot) + " " + System.currentTimeMillis() + name.substring(dot)
+    }
+
+    @Command
+    fun freeSpace(invoke: Invoke) {
+        background(invoke) {
+            val result = JSObject()
+            @Suppress("DEPRECATION") // only used to name the volume
+            val storage = Environment.getExternalStorageDirectory()
+            result.put("bytes", StatFs(storage.path).availableBytes)
+            result
+        }
+    }
+
+    // Keeping the transfer alive
+
+    @Command
+    fun startTransfer(invoke: Invoke) {
+        val args = invoke.parseArgs(StartArgs::class.java)
+        try {
+            TransferService.start(activity.applicationContext, args.title, args.text)
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: e.toString())
+        }
+    }
+
+    @Command
+    fun updateTransfer(invoke: Invoke) {
+        val args = invoke.parseArgs(UpdateArgs::class.java)
+        TransferService.update(activity.applicationContext, args.text, args.percent)
+        invoke.resolve()
+    }
+
+    @Command
+    fun stopTransfer(invoke: Invoke) {
+        TransferService.stop(activity.applicationContext)
+        invoke.resolve()
+    }
+
+    @Command
+    fun requestNotifications(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            invoke.resolve()
+        } else {
+            requestPermissionForAlias("notifications", invoke, "notificationsAnswered")
+        }
+    }
+
+    @PermissionCallback
+    fun notificationsAnswered(invoke: Invoke) {
+        invoke.resolve()
+    }
+}
