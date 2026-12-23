@@ -242,6 +242,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # A bad key must stop the run before anything is signed or released.
+      - name: Check that the deploy key can push (changes nothing)
+        env:
+          FEED_DEPLOY_KEY: ${{ secrets.FEED_DEPLOY_KEY }}
+        run: .github/scripts/push-feed.sh --check
+
       # An old commit must not be released, say from a run left waiting.
       - name: Refuse unless this commit is the head of main
         env:

@@ -1,36 +1,36 @@
 # Test 1: does the link work on your laptop and phone?
 
-You need the laptop (Linux or Windows), the Android phone (Android 10 or newer) and one big file, about 2 GB (a long video is good). It takes about 15 minutes. This is a plain test screen, not the train.
+You need the laptop (Linux or Windows), the Android phone (Android 10 or newer) and one big file, about 2 GB (a long video is good). It takes about 15 minutes. You do not need a terminal.
 
 ## 1. Download
 
-1. On GitHub, open the Boxcar repository, then **Actions**, then **Boxcar CI**.
-2. Open the newest run with a green tick on the branch `claude/project-thread-93hr9v`.
-3. Scroll down to **Artifacts** and download (you must be signed in to GitHub):
-   - Phone: `boxcar-android-debug-apk`
-   - Linux laptop: `boxcar-linux`
-   - Windows laptop: `boxcar-windows`
-4. Each download is a zip file. Unzip it.
+On GitHub, open the Boxcar repository, then **Releases**, and take from the newest one:
 
-Downloads disappear after 7 days. If they are gone, press **Re-run all jobs** on that run and wait for the green tick.
+- Phone: the `.apk` file.
+- Windows laptop: the `...-setup.exe` file.
+- Linux (Ubuntu, Debian, Mint): the `.deb` file.
+- Linux (Arch, CachyOS and other Arch-based, or any other): the `.AppImage` file.
+
+After this, Windows, the AppImage and the phone update from inside Boxcar (**Settings**, the gear). The `.deb` is updated by downloading the new one.
 
 ## 2. Install
 
-**Phone.** Put the `.apk` file on the phone (or download it there), tap it, and allow "install unknown apps" when asked. Play Protect may warn you: choose to install anyway. If Android says the app conflicts with the installed one, remove the old Boxcar first.
+**Phone.** If you have the earlier test (debug) version of Boxcar on it, **uninstall it first**, once. Then tap the `.apk` file and allow "install unknown apps" when asked. Play Protect may warn you: choose to install anyway.
 
-**Windows.** Run the `...-setup.exe`. If you see "Windows protected your PC", press **More info**, then **Run anyway**.
+**Windows.** Run the `...-setup.exe`. If you see "Windows protected your PC", press **More info**, then **Run anyway**. Say **Yes** when it asks for administrator rights: that lets the phone through Windows Firewall.
 
-**Linux (Ubuntu, Debian, Mint).** Double-click the `.deb` file in the unzipped `deb` folder and press Install. It brings what Boxcar needs with it. (In a terminal: `sudo apt install ./*.deb`.)
+**Linux (`.deb`).** Double-click it and press Install. It brings what Boxcar needs with it.
 
-**Linux (Arch, CachyOS and other Arch-based, or any other).** Use the AppImage in the unzipped `appimage` folder. Allow it to run (right-click it, **Properties**, **Permissions**, **Allow executing as program**), then double-click it.
+**Linux (AppImage).** Right-click it, **Properties**, **Permissions**, **Allow executing as program**, then double-click it.
 
-**What Boxcar still needs, it says.** If something is missing, a box at the top lists it in plain words. Press **Install** and type your computer password. If Boxcar cannot install it for you (an unknown or locked system, or updates waiting on Arch), the box shows the steps and a button that copies the command.
+**Setup is inside the app.** If something is missing, a **Needs setup** box lists it in plain words.
 
+- On the laptop, press **Install** and type your computer password. If Boxcar cannot install it for you (an unknown or locked system, or updates waiting on Arch), the box shows the steps and a button that copies the command.
+- On the phone, press **Allow** and choose **Allow** when Android asks.
 - A password window needs a polkit agent. KDE and GNOME have one. A bare window manager needs one running (for example `hyprpolkitagent`, `polkit-gnome` or `polkit-kde-agent`).
 - Boxcar does not switch your system to NetworkManager. If it is not the program running your network, the box says so.
-- If the window stays blank or closes at once, start it from a terminal with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Boxcar_*.AppImage`.
 
-**Firewalls.** You do not have to open anything. On Linux, Boxcar opens `ufw` or `firewalld` for the phone only while the Wi-Fi network is up. On Windows the installer asks once for administrator rights to add the rule.
+**Firewalls.** You do not have to open anything. On Linux, Boxcar opens `ufw` or `firewalld` for the phone only while the Wi-Fi network is up. On Windows the installer adds the rule.
 
 ## 3. Before you start
 
@@ -40,13 +40,13 @@ On Linux the laptop's Wi-Fi is taken over by Boxcar while the test runs, so the 
 
 ## 4. Connect
 
-1. **Laptop:** open Boxcar and press **Start the Wi-Fi network**.
+1. **Laptop:** open Boxcar, press **Connect a phone** at the top, then **Start the Wi-Fi network**.
    - Linux may ask for your computer password. Type it.
    - If Windows shows a firewall question, tick **both** Private and Public, then **Allow**.
 2. The laptop shows a network name, a password and a 6-digit code. On Linux it also shows what the Wi-Fi network is using, for example "5 GHz, channel 36, 80 MHz wide", and warns if it is stuck on a slow setting. Note both down.
-3. **Phone:** open Boxcar and type those three in. Spaces in the password do not matter.
-4. Press **Connect to the computer**. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
-5. Both screens should say **Connected**.
+3. **Phone:** open Boxcar, press **Connect to laptop** and type those three in. Spaces in the password do not matter.
+4. Press **Connect to the laptop**. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
+5. The button at the top of both screens changes to **Direct Wi-Fi**.
 
 The code lasts 2 minutes and a new one appears by itself.
 
@@ -54,9 +54,10 @@ The code lasts 2 minutes and a new one appears by itself.
 
 ## 5. Send the file
 
-1. Press **Pick a file and send it** on either device and choose your big file.
-2. Watch the speed. When it finishes, both screens should say **Check passed** and the time it took.
-3. Then send a file the other way.
+1. On the device that is sending, press **Add files** and pick your big file. It goes onto the train. (The arrows at the top swap which device sends.)
+2. Pull the lever to go. On the other device, press **Yes** to receive.
+3. Watch the speed. When it finishes, the screen says **All 1 arrived**, with a line at the top saying **Check passed** and how long it took.
+4. Then send a file the other way: press **Send more** and swap the direction.
 
 While a file moves, the phone's screen does not time out. Leave Boxcar in front if you can.
 
@@ -64,7 +65,7 @@ The file arrives in **Downloads/Boxcar** (laptop) or **Download/Boxcar** (phone)
 
 If the laptop sleeps, its Wi-Fi is switched off or you choose another network, Boxcar should say the network went down. Start it again and type the new name and password on the phone.
 
-If the link drops, the phone reconnects and the file carries on by itself. It tries 10 times over a few minutes; if it gives up, **clear the code box** and press **Connect to the computer**. The phone shows **Last drop:** with what it knows about why. Include that line in your report.
+If the link drops, the phone reconnects and the file carries on by itself. It tries 10 times over a few minutes; if it gives up, **clear the code box** and press **Connect to the laptop**. The phone shows **Last drop:** with what it knows about why. Include that line in your report.
 
 Optional, to try this: during a transfer, turn the phone's Wi-Fi off, wait a few seconds and turn it on again. It should continue, not start over. Android may ask you to tap **Connect** again.
 

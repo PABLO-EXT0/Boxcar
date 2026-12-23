@@ -4,13 +4,17 @@
 # release job. See docs/RELEASE.md.
 # Usage: FEED_DEPLOY_KEY=... GITHUB_REPOSITORY=owner/repo RELEASE_VERSION=1.2.3 \
 #          .github/scripts/push-feed.sh <latest.json>
+# With --check in place of the file, only tries a dry-run push, which fails if
+# the key cannot log in or may not write, and changes nothing.
 set -euo pipefail
 
 FEED=$1
-for name in FEED_DEPLOY_KEY GITHUB_REPOSITORY RELEASE_VERSION; do
+NEEDED=(FEED_DEPLOY_KEY GITHUB_REPOSITORY)
+test "$FEED" = --check || NEEDED+=(RELEASE_VERSION)
+for name in "${NEEDED[@]}"; do
   test -n "${!name:-}" || { echo "Missing $name" >&2; exit 1; }
 done
-test "$(jq -er .version "$FEED")" = "$RELEASE_VERSION" || {
+test "$FEED" = --check || test "$(jq -er .version "$FEED")" = "$RELEASE_VERSION" || {
   echo "$FEED is not version $RELEASE_VERSION" >&2
   exit 1
 }
@@ -31,8 +35,20 @@ REMOTE="git@github.com:${GITHUB_REPOSITORY}.git"
 
 git init -q "$WORK/repo"
 repo() {
-  git -C "$WORK/repo" -c core.hooksPath=/dev/null -c core.autocrlf=false -c commit.gpgsign=false "$@"
+  git -C "$WORK/repo" -c core.hooksPath=/dev/null -c core.autocrlf=false -c commit.gpgsign=false \
+    -c user.name='github-actions[bot]' \
+    -c user.email='41898282+github-actions[bot]@users.noreply.github.com' "$@"
 }
+if [ "$FEED" = --check ]; then
+  # An empty commit to a branch that does not exist; --dry-run sends nothing.
+  repo commit -q --allow-empty -m "key check"
+  repo push -q --dry-run "$REMOTE" HEAD:refs/heads/feed-key-check || {
+    echo "::error::FEED_DEPLOY_KEY cannot push to this repository (docs/RELEASE.md)." >&2
+    exit 1
+  }
+  echo "The deploy key can push"
+  exit 0
+fi
 STATUS=0
 repo ls-remote --exit-code "$REMOTE" refs/heads/feed >/dev/null || STATUS=$?
 case "$STATUS" in
@@ -45,9 +61,7 @@ case "$STATUS" in
 esac
 cp "$FEED" "$WORK/repo/latest.json"
 repo add latest.json
-repo -c user.name='github-actions[bot]' \
-  -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-  commit -q -m "feed: Boxcar $RELEASE_VERSION"
+repo commit -q -m "feed: Boxcar $RELEASE_VERSION"
 # Never forced: if the branch moved in the meantime, this fails.
 repo push -q "$REMOTE" HEAD:refs/heads/feed
 echo "Pushed $RELEASE_VERSION to the feed branch"

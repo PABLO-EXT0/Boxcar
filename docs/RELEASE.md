@@ -29,6 +29,16 @@ Without the tick, the run only builds unsigned packages.
 - **Keep a copy of the signing key and the Android keystore** somewhere safe.
   Without them installed copies cannot be updated.
 
+### Moving from a test build
+
+The test APK from **Boxcar CI** is a debug build, signed with a different key.
+Anyone who has it on a phone must **uninstall it once** before installing the
+signed APK; Android will not install one over the other. Updates from then on
+install over the top. Files already received stay in Download/Boxcar.
+
+The publish job prints the APK signing certificate's SHA-256 in its log and
+summary. Note it down after the first release.
+
 ## Updates in the app
 
 - The app looks for an update at start (can be switched off) or when asked. That

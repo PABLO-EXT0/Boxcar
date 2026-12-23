@@ -36,6 +36,12 @@ trap 'rm -rf "$WORK"' EXIT
 rm "$WORK/release.jks"
 mv "$WORK/signed.apk" "$APK"
 "$TOOLS/apksigner" verify "$APK"
+# Public, and printed so that the certificate can be pinned after a release.
+CERT=$("$TOOLS/apksigner" verify --print-certs "$APK" | grep -F "certificate SHA-256 digest:")
+echo "$CERT"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  printf 'APK signing certificate:\n\n    %s\n' "$CERT" >>"$GITHUB_STEP_SUMMARY"
+fi
 "$TOOLS/aapt2" dump badging "$APK" >"$WORK/badging.txt"
 grep -F "package: name='com.boxcar.app' " "$WORK/badging.txt"
 grep -F "versionName='$RELEASE_VERSION'" "$WORK/badging.txt"
