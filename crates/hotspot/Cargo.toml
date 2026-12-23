@@ -8,3 +8,15 @@ license.workspace = true
 
 [dependencies]
 thiserror.workspace = true
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Devices_Enumeration",
+    "Devices_WiFiDirect",
+    "Foundation",
+    "Networking",
+    "Networking_Connectivity",
+    "Security_Credentials",
+    "Foundation_Collections",
+] }
