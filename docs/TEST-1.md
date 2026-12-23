@@ -81,11 +81,25 @@ The code lasts 2 minutes and a new one appears by itself.
 2. Watch the speed. When it finishes, both screens should say **Check passed** and the time it took.
 3. Then send a file the other way.
 
+While a file moves, the phone's screen does not time out. Leave Boxcar in front if you can.
+
 The file arrives in **Downloads/Boxcar** (laptop) or **Download/Boxcar** (phone). The phone needs free space of twice the file's size.
 
 If the laptop sleeps, its Wi-Fi is switched off or you choose another network, Boxcar should say the network went down. Start it again and type the new name and password on the phone.
 
-Optional, to try carrying on after a drop: during a transfer, turn the phone's Wi-Fi off and on again. When the phone says it is not connected, **clear the code box** and press **Connect to the computer**. It should continue, not start over.
+If the link drops, the phone reconnects and the file carries on by itself. It tries 10 times over a few minutes; if it gives up, **clear the code box** and press **Connect to the computer**. The phone shows **Last drop:** with what it knows about why. Include that line in your report.
+
+Optional, to try this: during a transfer, turn the phone's Wi-Fi off, wait a few seconds and turn it on again. It should continue, not start over. Android may ask you to tap **Connect** again.
+
+### vivo and iQOO phones
+
+These phones can stop apps in the background even while they are working. If the link drops when you leave Boxcar or the screen is off, allow these for Boxcar (menu names differ between versions, so search Settings if one is missing):
+
+- **Settings > Battery > Background power consumption management** (or **High background power consumption**): allow Boxcar.
+- **Settings > Apps > Boxcar > Battery**: choose unrestricted, or allow background running.
+- Turn battery saver off during the test.
+
+Source: [dontkillmyapp.com/vivo](https://dontkillmyapp.com/vivo).
 
 ## 6. Check your internet was not used
 
