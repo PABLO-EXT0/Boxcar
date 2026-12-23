@@ -41,6 +41,15 @@ async function start() {
       <p id="drop" hidden></p>
       <p id="radio" hidden></p>
       <p id="slow" role="alert" hidden></p>
+      <section id="setup" hidden>
+        <h2>Boxcar needs a few things first</h2>
+        <ul id="needs"></ul>
+        <pre id="steps"></pre>
+        <button id="install">${phone ? "Allow" : "Install"}</button>
+        <button id="copy" class="quiet">Copy the command</button>
+        <button id="recheck" class="quiet">Check again</button>
+      </section>
+      <p id="setupresult" role="status"></p>
       <section id="join">
         ${
           phone
@@ -84,6 +93,25 @@ async function start() {
     }
     busy = "";
     await refresh();
+    // A failure may be something that can be set up.
+    if (failed) await check().catch(() => {});
+  }
+
+  let commands = "";
+  async function check() {
+    const found = await invoke<{ missing: string[]; canInstall: boolean; manual: string }>("setup_check");
+    el("setup").hidden = found.missing.length === 0;
+    el("needs").replaceChildren(
+      ...found.missing.map((what) => Object.assign(document.createElement("li"), { textContent: what })),
+    );
+    el("steps").textContent = found.manual;
+    el("install").hidden = !found.canInstall;
+    commands = found.manual
+      .split("\n")
+      .filter((line) => line.startsWith("    "))
+      .map((line) => line.trim())
+      .join("\n");
+    el("copy").hidden = !commands;
   }
 
   let view: View = { link: "off", network: null, code: null, peer: null, problem: null, lastDrop: null, transfer: null };
@@ -163,6 +191,28 @@ async function start() {
   el("send").onclick = () => run("Choosing a file…", "test_send");
   el("stop").onclick = () => invoke("test_stop_transfer").then(refresh);
   el("leave").onclick = () => run("Stopping…", "test_disconnect");
+
+  el("install").onclick = async () => {
+    const button = el<HTMLButtonElement>("install");
+    button.disabled = true;
+    el("setupresult").textContent = phone ? "" : "Installing. This can take a few minutes.";
+    try {
+      const done = await invoke<{ ok: boolean; message: string }>("setup_run");
+      el("setupresult").textContent = done.message;
+      if (done.ok) failed = null;
+    } catch (e) {
+      el("setupresult").textContent = String(e);
+    }
+    button.disabled = false;
+    await check();
+  };
+  el("copy").onclick = () =>
+    navigator.clipboard.writeText(commands).then(
+      () => (el("setupresult").textContent = "Copied."),
+      () => (el("setupresult").textContent = "Could not copy: select the command and copy it."),
+    );
+  el("recheck").onclick = () => check();
+  void check().catch(() => {});
 
   const poll = async () => {
     await refresh().catch(() => {});

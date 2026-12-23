@@ -730,9 +730,7 @@ esac
             }
             let Rig { dir, helper } = rig;
             drop(helper);
-            wait_until(|| {
-                open(&dir).is_empty() && !dir.join("firewall").exists()
-            });
+            wait_until(|| open(&dir).is_empty() && !dir.join("firewall").exists());
         }
     }
 

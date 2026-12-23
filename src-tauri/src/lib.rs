@@ -12,6 +12,7 @@ use tauri::Manager;
 mod computer;
 #[cfg(mobile)]
 mod phone;
+mod setup;
 
 #[cfg(desktop)]
 use computer as device;
@@ -39,6 +40,11 @@ pub fn run() {
         .plugin(tauri_plugin_link::init())
         .plugin(tauri_plugin_files::init());
 
+    #[cfg(target_os = "android")]
+    let builder = builder
+        .plugin(setup::link_plugin())
+        .plugin(setup::files_plugin());
+
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
@@ -58,6 +64,8 @@ pub fn run() {
             device::test_new_code,
             device::test_send,
             device::test_disconnect,
+            setup::setup_check,
+            setup::setup_run,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Boxcar");

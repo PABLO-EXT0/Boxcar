@@ -7,6 +7,7 @@ use std::{fmt, net::Ipv4Addr, sync::Mutex};
 
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
+pub mod setup;
 #[cfg(any(windows, test))]
 mod windows;
 
@@ -101,7 +102,9 @@ pub enum Error {
     WifiOff,
     #[error("this Wi-Fi card cannot make its own network")]
     NotCapable,
-    #[error("the {0} program is needed and is not installed")]
+    #[error(
+        "the {0} program is needed and is not installed; Boxcar can set it up, under what it needs"
+    )]
     MissingTool(&'static str),
     #[error("permission was not given, so the network was not started")]
     PermissionDenied,

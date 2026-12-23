@@ -20,40 +20,17 @@ Downloads disappear after 7 days. If they are gone, press **Re-run all jobs** on
 
 **Windows.** Run the `...-setup.exe`. If you see "Windows protected your PC", press **More info**, then **Run anyway**.
 
-**Linux (Ubuntu, Debian, Mint).** In a terminal, in the unzipped `deb` folder:
+**Linux (Ubuntu, Debian, Mint).** Double-click the `.deb` file in the unzipped `deb` folder and press Install. It brings what Boxcar needs with it. (In a terminal: `sudo apt install ./*.deb`.)
 
-```sh
-sudo apt install ./*.deb
-```
+**Linux (Arch, CachyOS and other Arch-based, or any other).** Use the AppImage in the unzipped `appimage` folder. Allow it to run (right-click it, **Properties**, **Permissions**, **Allow executing as program**), then double-click it.
 
-This also installs what Boxcar needs (NetworkManager, dnsmasq, nftables, pkexec, hostapd, iw). Do not turn on the `hostapd` or `dnsmasq` service.
+**What Boxcar still needs, it says.** If something is missing, a box at the top lists it in plain words. Press **Install** and type your computer password. If Boxcar cannot install it for you (an unknown or locked system, or updates waiting on Arch), the box shows the steps and a button that copies the command.
 
-**Linux (Arch, CachyOS and other Arch-based).** Use the AppImage. Install what it needs:
+- A password window needs a polkit agent. KDE and GNOME have one. A bare window manager needs one running (for example `hyprpolkitagent`, `polkit-gnome` or `polkit-kde-agent`).
+- Boxcar does not switch your system to NetworkManager. If it is not the program running your network, the box says so.
+- If the window stays blank or closes at once, start it from a terminal with `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Boxcar_*.AppImage`.
 
-```sh
-sudo pacman -S --needed networkmanager dnsmasq nftables polkit util-linux fuse3 hostapd iw iproute2
-```
-
-If pacman cannot download a package, update the system with `sudo pacman -Syu` and run the line again. Do not turn on the `dnsmasq` or `hostapd` service; Boxcar and NetworkManager start their own copies. `fuse2` is not needed.
-
-Then check that NetworkManager is the one running your network (it must say `connected` or `disconnected`, not an error):
-
-```sh
-nmcli general status
-```
-
-Then, in the unzipped `appimage` folder:
-
-```sh
-chmod +x Boxcar_*.AppImage
-./Boxcar_*.AppImage
-```
-
-- Starting the network asks for your password. KDE and GNOME show that window by themselves. On a bare window manager you need a polkit agent running (for example `hyprpolkitagent`, `polkit-gnome` or `polkit-kde-agent`).
-- If the window stays blank or closes at once, try `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Boxcar_*.AppImage`.
-- If Boxcar says a program is needed and is not installed, install the package with that name (`nft` is in `nftables`, `pkexec` in `polkit`, `flock` in `util-linux`, `ip` in `iproute2`).
-
-**Before connecting, check the firewall.** CachyOS often has `ufw` turned on, and it stops the phone joining. Look with `sudo ufw status`. If it says `active`, run the two `allow` lines under "If the phone joins but cannot connect" below before you start.
+**Firewalls.** You do not have to open anything. On Linux, Boxcar opens `ufw` or `firewalld` for the phone only while the Wi-Fi network is up. On Windows the installer asks once for administrator rights to add the rule.
 
 ## 3. Before you start
 
@@ -65,7 +42,7 @@ On Linux the laptop's Wi-Fi is taken over by Boxcar while the test runs, so the 
 
 1. **Laptop:** open Boxcar and press **Start the Wi-Fi network**.
    - Linux may ask for your computer password. Type it.
-   - Windows may show a firewall question. Tick **both** Private and Public, then **Allow**.
+   - If Windows shows a firewall question, tick **both** Private and Public, then **Allow**.
 2. The laptop shows a network name, a password and a 6-digit code. On Linux it also shows what the Wi-Fi network is using, for example "5 GHz, channel 36, 80 MHz wide", and warns if it is stuck on a slow setting. Note both down.
 3. **Phone:** open Boxcar and type those three in. Spaces in the password do not matter.
 4. Press **Connect to the computer**. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
@@ -132,13 +109,5 @@ On laptops where NetworkManager uses `iwd`, Boxcar runs the network itself: it b
 A firewall on the laptop may be in the way.
 
 - **Windows:** in "Allow an app through Windows Firewall", tick Boxcar for both Private and Public.
-- **Linux with `ufw` turned on:** run these, then try again.
-
-  ```sh
-  sudo ufw allow 67/udp
-  sudo ufw allow 47800/tcp
-  ```
-
-  Undo them afterwards with `sudo ufw delete allow 67/udp` and `sudo ufw delete allow 47800/tcp`.
-- **Linux with `firewalld`:** run `sudo firewall-cmd --add-service=dhcp --add-port=47800/tcp`. This lasts until the firewall reloads or the laptop restarts.
+- **Linux:** Boxcar opens `ufw` and `firewalld` itself. If you use another firewall, or it still does not work, allow UDP port 67 and TCP port 47800 for the Wi-Fi network in your firewall's settings.
 - **Windows:** turn off Mobile hotspot and internet connection sharing before starting.
