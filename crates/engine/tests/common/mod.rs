@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -288,6 +288,94 @@ pub fn parts(root: &Path) -> usize {
         })
         .count()
     })
+}
+
+/// Holds back writes to one file until opened, to fix the moment of a test.
+pub struct Gated {
+    pub inner: StdStore,
+    pub file: u32,
+    pub gate: Gate,
+}
+
+#[derive(Clone, Default)]
+pub struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    pub fn open(&self) {
+        *self.0 .0.lock().unwrap() = true;
+        self.0 .1.notify_all();
+    }
+    fn wait(&self) {
+        let open = self.0 .0.lock().unwrap();
+        drop(self.0 .1.wait_while(open, |open| !*open).unwrap());
+    }
+}
+
+struct GatedPart(Box<dyn PartFile>, Gate);
+
+impl Read for GatedPart {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl Seek for GatedPart {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+impl Write for GatedPart {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.1.wait();
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl PartFile for GatedPart {
+    fn set_len(&mut self, len: u64) -> io::Result<()> {
+        self.0.set_len(len)
+    }
+    fn sync(&mut self) -> io::Result<()> {
+        self.0.sync()
+    }
+}
+
+impl Source for Gated {
+    fn open(&self, key: &Path) -> io::Result<Box<dyn SourceFile>> {
+        self.inner.open(key)
+    }
+}
+
+impl Sink for Gated {
+    fn free_space(&self) -> io::Result<Option<u64>> {
+        self.inner.free_space()
+    }
+    fn part_len(&self, id: &PartId) -> io::Result<u64> {
+        self.inner.part_len(id)
+    }
+    fn open_part(&self, id: &PartId) -> io::Result<Box<dyn PartFile>> {
+        let part = self.inner.open_part(id)?;
+        if id.file == self.file {
+            return Ok(Box::new(GatedPart(part, self.gate.clone())));
+        }
+        Ok(part)
+    }
+    fn commit(&self, id: &PartId, path: &[String], mtime: Option<u64>) -> io::Result<String> {
+        self.inner.commit(id, path, mtime)
+    }
+    fn discard(&self, id: &PartId) -> io::Result<()> {
+        self.inner.discard(id)
+    }
+    fn journal_read(&self, t: &str) -> io::Result<Vec<u8>> {
+        self.inner.journal_read(t)
+    }
+    fn journal_append(&self, t: &str, bytes: &[u8]) -> io::Result<()> {
+        self.inner.journal_append(t, bytes)
+    }
 }
 
 /// Files that exist only as a rule for their bytes, so any size costs nothing.

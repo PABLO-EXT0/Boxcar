@@ -315,7 +315,12 @@ async fn stop_keeps_what_arrived_and_deletes_the_rest() {
     write(&d.src, "T/3.bin", &content(3, 100));
     for by_receiver in [false, true] {
         let dst = d.dst.join(by_receiver.to_string());
-        let sink = Arc::new(StdStore::new(&dst));
+        let gate = Gate::default();
+        let sink = Arc::new(Gated {
+            inner: StdStore::new(&dst),
+            file: 1,
+            gate: gate.clone(),
+        });
         let job = Job::from_paths(&[d.src.join("T")]).unwrap();
         let (mut send, mut recv) = pair(&d.a, &sink, Fault::None, config());
         send.handle.send(job.clone());
@@ -326,6 +331,8 @@ async fn stop_keeps_what_arrived_and_deletes_the_rest() {
         } else {
             job.stop();
         }
+        // The big file cannot have finished: nothing of it was written yet.
+        gate.open();
         let summary = send.finished().await;
         assert!(summary.stopped);
         assert_eq!(summary.files_done, 1);

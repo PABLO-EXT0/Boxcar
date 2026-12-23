@@ -321,20 +321,8 @@ impl Engine {
                 _ => (false, None),
             };
             tokio::select! {
+                // Data comes after the rare events, which it would otherwise starve.
                 biased;
-                frame = incoming.recv() => {
-                    let result = match frame {
-                        Some(Ok(frame)) => self.frame(frame).await,
-                        Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => {
-                            Err(e.to_string())
-                        }
-                        Some(Err(e)) => return Disconnect::Lost(e.to_string()),
-                        None => return Disconnect::Lost("the link closed".into()),
-                    };
-                    if let Err(what) = result {
-                        return Disconnect::Protocol(what);
-                    }
-                }
                 command = commands.recv() => match command {
                     None | Some(Command::Close) => return Disconnect::Closed,
                     Some(c) => self.command(c).await,
@@ -350,6 +338,19 @@ impl Engine {
                         Role::Sending(s) => s.report(&self.ctx, now),
                         Role::Receiving(r) => r.report(&self.ctx, now),
                         Role::Idle => {}
+                    }
+                }
+                frame = incoming.recv() => {
+                    let result = match frame {
+                        Some(Ok(frame)) => self.frame(frame).await,
+                        Some(Err(e)) if e.kind() == io::ErrorKind::InvalidData => {
+                            Err(e.to_string())
+                        }
+                        Some(Err(e)) => return Disconnect::Lost(e.to_string()),
+                        None => return Disconnect::Lost("the link closed".into()),
+                    };
+                    if let Err(what) = result {
+                        return Disconnect::Protocol(what);
                     }
                 }
                 permit = window.clone().acquire_owned(), if can_send => {
