@@ -96,6 +96,12 @@ gh repo deploy-key list --repo PABLO-EXT0/Boxcar
 gh secret list --repo PABLO-EXT0/Boxcar
 ```
 
+## Rules for agents
+
+Any token or GitHub sign-in of the owner can technically approve a `release`
+deployment through the API. No agent may ever approve one. Only the owner does,
+through **Review deployments**.
+
 ## What this will not cover
 
 - **Repository admins.** An admin, or anything holding an admin's token (a `gh`
