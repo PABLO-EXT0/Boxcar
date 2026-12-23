@@ -10,6 +10,10 @@ mod linux;
 #[cfg(any(windows, test))]
 mod windows;
 
+/// The app's listening port, which the computer's firewall is opened for while
+/// the network is up.
+pub const PORT: u16 = 47800;
+
 /// What a phone needs to join the network.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {

@@ -7,6 +7,10 @@
 # passphrase, "nm" or "own"), or "stop". Answers on stdout:
 # "ready <ip> <5|2.4> <channel> <width in MHz>" (0 where not known), "stopped",
 # "fail <reason>"; and "lost", unasked, if the network goes down by itself.
+# A ufw or firewalld firewall on this computer is opened for the phone (its
+# address request and the app's port) only while the network is up. What was
+# opened is noted in /run, and every rule is one a restart forgets.
+#
 # Nothing from stdin is ever run as code, and the passphrase is never an
 # argument of a program.
 #
@@ -22,6 +26,9 @@ NAME=boxcar-hotspot
 TABLE=boxcar_hotspot
 LOCK=${BOXCAR_LOCK:-/run/boxcar-hotspot.lock}
 STATE=${BOXCAR_STATE:-/run/boxcar-hotspot.state}
+FIREWALL=${BOXCAR_FIREWALL:-/run/boxcar-hotspot.firewall}
+# The app's port; the crate's PORT.
+PORT=47800
 SYS=${BOXCAR_SYS:-/proc/sys}
 # The added interface. iwd leaves alone what appears after it has started.
 OWN_LINK=boxcar0
@@ -206,10 +213,69 @@ start_own() {
     alive "$DHCP" dnsmasq
 }
 
+# Notes one thing opened, before it is opened.
+note_firewall() {
+    grep -qxF "$1" "$FIREWALL" 2>/dev/null && return 0
+    (umask 077 && printf '%s\n' "$1" >>"$FIREWALL")
+}
+
+# $1 -C, -I or -D, $2 interface, $3 protocol, $4 port. The chain exists only
+# while ufw is on; the rule is not saved by ufw, so a restart forgets it.
+ufw_rule() {
+    iptables -w 5 "$1" ufw-user-input -i "$2" -p "$3" --dport "$4" \
+        -m comment --comment "$NAME" -j ACCEPT >/dev/null 2>&1
+}
+
+# Run-time (not permanent) rules only. Safe to repeat: a firewall that was
+# reloaded gets them again, and what was already open is left as the person's.
+open_ports() {
+    if iptables -w 5 -n -L ufw-user-input >/dev/null 2>&1; then
+        note_firewall "ufw $LINK" || return 0
+        for rule in "udp 67" "tcp $PORT"; do
+            # shellcheck disable=SC2086
+            ufw_rule -C "$LINK" $rule || ufw_rule -I "$LINK" $rule
+        done
+    fi
+    firewall-cmd --state >/dev/null 2>&1 || return 0
+    zone=$(firewall-cmd --get-zone-of-interface="$LINK" 2>/dev/null) || zone=
+    if [ -z "$zone" ]; then
+        # The zone NetworkManager uses for shared networks, so that nothing
+        # opens on the computer's other networks.
+        if firewall-cmd --zone=nm-shared --add-interface="$LINK" >/dev/null 2>&1; then
+            zone=nm-shared
+            note_firewall "link $zone $LINK"
+        else
+            zone=$(firewall-cmd --get-default-zone 2>/dev/null) || return 0
+        fi
+    fi
+    for port in 67/udp "$PORT/tcp"; do
+        firewall-cmd --zone="$zone" --query-port="$port" >/dev/null 2>&1 && continue
+        note_firewall "port $zone $port" || continue
+        firewall-cmd --zone="$zone" --add-port="$port" >/dev/null 2>&1
+    done
+}
+
+# Removes exactly what open_ports noted.
+close_ports() {
+    [ -f "$FIREWALL" ] || return 0
+    while read -r kind first second; do
+        case $kind in
+        ufw)
+            ufw_rule -D "$first" udp 67
+            ufw_rule -D "$first" tcp "$PORT"
+            ;;
+        port) firewall-cmd --zone="$first" --remove-port="$second" >/dev/null 2>&1 ;;
+        link) firewall-cmd --zone="$first" --remove-interface="$second" >/dev/null 2>&1 ;;
+        esac
+    done <"$FIREWALL"
+    rm -f "$FIREWALL"
+}
+
 # Takes the network down, then the rules. The rules stay if the network might
 # still be up.
 close_network() {
     stop_watch
+    close_ports
     restore || return 1
     nmcli connection down id "$NAME" >/dev/null 2>&1
     nmcli connection delete id "$NAME" >/dev/null 2>&1
@@ -275,6 +341,7 @@ helper_alive() {
 # network is closed, the rules come out once it is down, and the app is told.
 watch() {
     unanswered=0
+    ticks=0
     while sleep "${BOXCAR_WATCH:-1}"; do
         # If the helper was killed, take everything down in its place. The
         # lock shows that no newer helper has taken over.
@@ -284,7 +351,11 @@ watch() {
             until close_network; do sleep "${BOXCAR_WATCH:-1}"; done
             break
         fi
-        network_up && blocked && continue
+        if network_up && blocked; then
+            ticks=$((ticks + 1))
+            [ $((ticks % 5)) -eq 0 ] && open_ports
+            continue
+        fi
         close_network
         closed=$?
         say "lost"
@@ -392,6 +463,7 @@ open_network() {
         close_network
         say "fail address"
     else
+        open_ports
         # Keeps stdout, to say "lost". Started before the answer, so that the
         # network is never up without it.
         # "exec" really closes the lock; a redirection would keep a copy open.

@@ -59,6 +59,11 @@ Tests fake `nmcli`, `nft`, `hostapd`, `iw`, `ip`, `dnsmasq` and Windows. The Lin
 - Linux: any real Wi-Fi card (whether its driver accepts the added interface and 80 MHz), the speed, a real Android phone joining, suspend, and NetworkManager's own hotspot path on real hardware.
 - Windows: everything in `src/windows/winrt.rs` (only type-checked), the phone getting an address, what `is_up` reports after sleep or a driver reset.
 
-## Firewalls (for whoever adds the listening port)
+## Firewalls
 
-The computer's own firewall can still stop the phone reaching the app. On Linux, `ufw` may block DHCP or the app's port, `firewalld` puts shared connections in a zone that rejects most ports, and it puts `boxcar0` in its default zone. On Windows the app (or its installer) needs an inbound allow rule, including for public networks.
+On Linux, `guard.sh` opens DHCP (67/udp) and the app's port (`PORT`, 47800/tcp) for the network's interface only while it is up, and closes them on stop, when the app or the helper dies, and on the next start after anything worse. Nothing permanent is written, so a restart of the computer also forgets them.
+
+- `ufw`: rules inserted with `iptables` into `ufw-user-input`, for that interface only. `ufw status` does not list them. A `ufw reload` drops them and they are put back within seconds.
+- `firewalld`: run-time (not `--permanent`) ports in the zone of the interface; for the added interface that is `nm-shared` where it exists, else the default zone, where the two ports are then open on the default zone's other networks too while the network is up. A port that was already open is left alone.
+
+Other firewalls (a hand-written nftables set) are not changed. On Windows the installer adds the rule (`src-tauri/windows/firewall.nsh`). Not tested with a real `ufw` or `firewalld`.

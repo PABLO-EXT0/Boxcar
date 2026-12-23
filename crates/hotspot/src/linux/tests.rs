@@ -327,6 +327,34 @@ echo "dnsmasq $*" >>"$FAKE/calls"
 trap 'exit 0' TERM
 while :; do sleep 0.05; done
 "#;
+    // A ufw and a firewalld that are on only when the test says so.
+    const IPTABLES: &str = r#"#!/bin/sh
+[ -e "$FAKE/ufw" ] || exit 1
+shift 2
+action=$1
+case $action in -n) exit 0 ;; esac
+# -C/-I/-D ufw-user-input -i <link> -p <protocol> --dport <port> ...
+rule="$FAKE/ufw-$4-$8"
+case $action in
+-C) [ -e "$rule" ] ;;
+-I) echo "iptables $*" >>"$FAKE/calls"; : >"$rule" ;;
+-D) echo "iptables $*" >>"$FAKE/calls"; rm "$rule" ;;
+esac
+"#;
+    const FIREWALL_CMD: &str = r#"#!/bin/sh
+[ -e "$FAKE/firewalld" ] || exit 252
+port() { printf '%s' "$FAKE/fw-${1#*=}-${2#*=}" | sed 's,\([0-9]\)/,\1-,'; }
+case "$*" in
+--state) ;;
+--get-zone-of-interface=*) echo "no zone"; exit 2 ;;
+--get-default-zone) echo public ;;
+*--add-interface=*) [ -e "$FAKE/no-nm-shared" ] && exit 112; : >"$FAKE/zoned" ;;
+*--remove-interface=*) rm "$FAKE/zoned" ;;
+*--query-port=*) [ -e "$(port "$@")" ] ;;
+*--add-port=*) : >"$(port "$@")" ;;
+*--remove-port=*) rm "$(port "$@")" ;;
+esac
+"#;
     const IPV6: &str = "net/ipv6/conf/boxcar0";
 
     /// The fake programs, written once: writing a program while another test
@@ -343,6 +371,8 @@ while :; do sleep 0.05; done
                 ("ip", IP),
                 ("hostapd", HOSTAPD),
                 ("dnsmasq", DNSMASQ),
+                ("iptables", IPTABLES),
+                ("firewall-cmd", FIREWALL_CMD),
             ] {
                 fs::write(dir.join(tool), text).unwrap();
                 fs::set_permissions(dir.join(tool), fs::Permissions::from_mode(0o755)).unwrap();
@@ -376,6 +406,7 @@ while :; do sleep 0.05; done
                 .env("BOXCAR_LOCK", dir.join("lock"))
                 .env("BOXCAR_STATE", dir.join("state"))
                 .env("BOXCAR_SYS", &dir)
+                .env("BOXCAR_FIREWALL", dir.join("firewall"))
                 .env("BOXCAR_WAIT", "30")
                 .env("BOXCAR_WATCH", "0.1");
             let helper = Process::spawn(command).unwrap();
@@ -646,6 +677,65 @@ while :; do sleep 0.05; done
         wait_until(|| given_back(&rig.dir));
     }
 
+    fn open(dir: &std::path::Path) -> Vec<String> {
+        let mut found: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|n| n.starts_with("ufw-") || n.starts_with("fw-") || n == "zoned")
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn opens_ufw_only_while_the_network_is_up() {
+        let mut rig = Rig::new("ufw", &["ufw"]);
+        assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
+        assert_eq!(open(&rig.dir), ["ufw-wlan0-47800", "ufw-wlan0-67"]);
+        // A reload of the firewall drops the rules; they come back.
+        fs::remove_file(rig.dir.join("ufw-wlan0-47800")).unwrap();
+        wait_until(|| rig.has("ufw-wlan0-47800"));
+        assert_eq!(rig.ask("stop\n"), line("stopped"));
+        assert!(open(&rig.dir).is_empty() && !rig.has("firewall"));
+    }
+
+    #[test]
+    fn opens_firewalld_in_a_zone_of_the_network_and_closes_it() {
+        let mut own = Rig::new("fw-own", &["firewalld"]);
+        assert_eq!(own.start_own(), line("ready 10.77.0.1 5 36 80"));
+        assert_eq!(
+            open(&own.dir),
+            ["fw-nm-shared-47800-tcp", "fw-nm-shared-67-udp", "zoned"]
+        );
+        assert_eq!(own.ask("stop\n"), line("stopped"));
+        assert!(open(&own.dir).is_empty());
+
+        let mut old = Rig::new("fw-default", &["firewalld", "no-nm-shared"]);
+        // Open before, so it is not Boxcar's to close.
+        fs::write(old.dir.join("fw-public-67-udp"), "").unwrap();
+        assert_eq!(old.start(), line("ready 10.42.0.1 2.4 6 40"));
+        assert_eq!(open(&old.dir), ["fw-public-47800-tcp", "fw-public-67-udp"]);
+        assert_eq!(old.ask("stop\n"), line("stopped"));
+        assert_eq!(open(&old.dir), ["fw-public-67-udp"]);
+    }
+
+    #[test]
+    fn closes_the_ports_after_a_crash() {
+        for (name, kill) in [("fw-crash", false), ("fw-killed", true)] {
+            let mut rig = Rig::new(name, &["ufw", "firewalld"]);
+            assert_eq!(rig.start(), line("ready 10.42.0.1 2.4 6 40"));
+            assert!(!open(&rig.dir).is_empty());
+            if kill {
+                rig.helper.child.kill().unwrap();
+            }
+            let Rig { dir, helper } = rig;
+            drop(helper);
+            wait_until(|| {
+                open(&dir).is_empty() && !dir.join("firewall").exists()
+            });
+        }
+    }
+
     #[test]
     fn keeps_blocking_until_the_card_is_given_back() {
         let mut rig = Rig::new("own-stuck", &[]);
@@ -657,4 +747,10 @@ while :; do sleep 0.05; done
         assert_eq!(rig.ask("stop\n"), line("stopped"));
         assert!(given_back(&rig.dir));
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_port_the_script_opens_is_the_apps() {
+    assert!(GUARD.contains(&format!("\nPORT={}\n", crate::PORT)));
 }
