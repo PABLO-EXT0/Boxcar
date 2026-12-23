@@ -1,5 +1,6 @@
 /** The words around the train: top bar, wagon strip, lever and sheets. Shared by the 3D and plain views. */
-import type { Backend, Kind, Settings, Snapshot } from "../backend/types";
+import type { Backend, Details, Kind, Settings, Snapshot } from "../backend/types";
+import type { Setup, System, Update } from "../bridge/system";
 import { busy, count, here, lotBytes, lotFiles, other, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
 import { type Car, type Wagons, KIND_COLOR } from "../wagons";
 
@@ -9,11 +10,14 @@ export const icon = (n: keyof typeof P, z = 22) =>
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
-type Sheet = "add" | "list" | "arrived" | "link" | "set" | "room";
+type Sheet = "add" | "list" | "arrived" | "link" | "set" | "room" | "setup";
 
-export function createUI(backend: Backend, wagons: Wagons) {
+export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   const $ = <E extends HTMLElement = HTMLElement>(q: string) => document.querySelector<E>(q)!;
   const S = () => backend.snapshot();
+  const me = (s: Snapshot) => s.me ?? "pc";
+  // only the device that is sending may change what is on the train
+  const mine = (s: Snapshot) => s.me === undefined || s.from === s.me;
   const box = document.body.appendChild(Object.assign(document.createElement("dialog"), { id: "sheet" }));
   const toast = document.body.appendChild(Object.assign(document.createElement("div"), { id: "toast" }));
   toast.setAttribute("role", "status");
@@ -22,7 +26,7 @@ export function createUI(backend: Backend, wagons: Wagons) {
     toast.textContent = t;
     toast.classList.add("on");
     clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => toast.classList.remove("on"), 2600);
+    toastTimer = window.setTimeout(() => toast.classList.remove("on"), Math.max(2600, t.length * 60));
   };
   const run = async (p: Promise<void>, done?: string) => {
     try {
@@ -33,6 +37,100 @@ export function createUI(backend: Backend, wagons: Wagons) {
     }
   };
 
+  /* ---------- what the screen itself remembers ---------- */
+  const form: Details = { name: "Boxcar-", password: "", code: "" };
+  let connecting = false;
+  let setup: Setup | null = null,
+    setupSaid = "",
+    installing = false;
+  let version: string | null = null,
+    autoCheck: boolean | null = null,
+    update: Update | null = null,
+    updateSaid = "",
+    updating = false;
+
+  async function connect(details?: Details) {
+    if (connecting) return;
+    connecting = true;
+    again();
+    let failed = false;
+    try {
+      await backend.connect(details);
+    } catch (e) {
+      failed = true;
+      say(e instanceof Error ? e.message : String(e));
+    }
+    connecting = false;
+    // the laptop stays on the sheet, which now shows what to type on the phone
+    if (!failed && S().link === "on") shut();
+    again();
+    // a failure may be something that can be set up
+    if (failed) await checkSetup();
+  }
+  const commands = (manual: string) =>
+    manual
+      .split("\n")
+      .filter((line) => line.startsWith("    "))
+      .map((line) => line.trim())
+      .join("\n");
+  async function checkSetup() {
+    if (!system) return;
+    setup = await system.setupCheck();
+    again();
+    if (setup?.missing.length && !box.open) show("setup");
+  }
+  async function install() {
+    if (!system || installing) return;
+    installing = true;
+    setupSaid = me(S()) === "phone" ? "" : "Installing. This can take a few minutes.";
+    again();
+    try {
+      setupSaid = (await system.setupRun()).message;
+    } catch (e) {
+      setupSaid = String(e);
+    }
+    installing = false;
+    await checkSetup();
+    again();
+  }
+  async function checkUpdate(quiet: boolean) {
+    if (!system || updating) return;
+    updating = true;
+    updateSaid = "Checking…";
+    again();
+    try {
+      update = await system.updateCheck();
+      updateSaid = update.available ? "" : "This is the newest version.";
+      if (quiet && update.available) say(`Version ${update.version} is ready. See Settings.`);
+    } catch (e) {
+      updateSaid = quiet ? "" : `Could not check: ${e instanceof Error ? e.message : String(e)}`;
+    }
+    updating = false;
+    again();
+  }
+  async function installUpdate() {
+    if (!system || updating) return;
+    updating = true;
+    updateSaid = "Downloading and installing…";
+    again();
+    try {
+      updateSaid = (await system.updateInstall()).message;
+    } catch (e) {
+      updateSaid = String(e);
+    }
+    updating = false;
+    again();
+  }
+  async function meet() {
+    if (!system) return;
+    await checkSetup();
+    version = await system.version();
+    const settings = await system.updateSettings();
+    autoCheck = settings?.autoCheck ?? null;
+    if (autoCheck) await checkUpdate(true);
+    again();
+  }
+
   /* ---------- sheets ---------- */
   let open: Sheet | "" = "",
     painted = "";
@@ -40,7 +138,7 @@ export function createUI(backend: Backend, wagons: Wagons) {
     `<header><div><h2>${t}</h2>${s && `<p>${s}</p>`}</div><button type="button" class="ib" data-u="close" aria-label="Close">${icon("x")}</button></header>`;
   const row = (l: { kind: Kind; name: string }, files: number, bytes: number, right: string) =>
     `<li><span class="k">${icon(l.kind)}</span><div><b>${esc(l.name)}</b><small>${count(files, l.kind)}, ${size(bytes)}</small></div>${right}</li>`;
-  const seg = <K extends "same" | "speed">(s: Snapshot, k: K, o: Record<Settings[K], string>) =>
+  const seg = <K extends "same" | "speed">(s: Snapshot, k: K, o: Record<NonNullable<Settings[K]>, string>) =>
     `<span class="seg" role="group">${Object.entries(o).map(([v, t]) => `<button type="button" data-u="seg" data-k="${k}" data-v="${v}" aria-pressed="${s.settings[k] === v}">${t}</button>`).join("")}</span>`;
   const noInternet = (s: Snapshot) => s.internetBytes === 0;
 
@@ -63,37 +161,101 @@ export function createUI(backend: Backend, wagons: Wagons) {
           wait = l.pieces.some((p) => p.state === "wait");
         const right = g === n
           ? `<em>${icon("check", 18)}There</em>`
-          : `${g ? `<em>${g} of ${n}</em>` : ""}${i && wait ? `<button type="button" class="ib" data-u="first" data-v="${esc(l.id)}" aria-label="Send ${esc(l.name)} first" title="Send first">${icon("first")}</button>` : ""}<button type="button" class="ib" data-u="cut" data-v="${esc(l.id)}" aria-label="Take out ${esc(l.name)}" title="Take out">${icon("x")}</button>`;
+          : `${g ? `<em>${g} of ${n}</em>` : ""}${mine(s) ? `${i && wait ? `<button type="button" class="ib" data-u="first" data-v="${esc(l.id)}" aria-label="Send ${esc(l.name)} first" title="Send first">${icon("first")}</button>` : ""}${wait ? `<button type="button" class="ib" data-u="cut" data-v="${esc(l.id)}" aria-label="Take out ${esc(l.name)}" title="Take out">${icon("x")}</button>` : ""}` : ""}`;
         return row(l, n, lotBytes(l), right);
       });
-      return head(t.n ? `${count(t.n)}, ${size(t.all)}` : "Nothing picked yet", `From ${esc(s.names[s.from])} to ${esc(s.names[other(s.from)])}`) + `<ul>${rows.join("")}</ul><button type="button" class="btn wide" data-u="add">${icon("plus")}Add more</button>`;
+      return head(t.n ? `${count(t.n)}, ${size(t.all)}` : "Nothing picked yet", `From ${esc(s.names[s.from])} to ${esc(s.names[other(s.from)])}`) + `<ul>${rows.join("")}</ul>` + (busy(s) ? `<button type="button" class="btn wide" data-u="stop">Stop the trip</button>` : `<button type="button" class="btn wide" data-u="add">${icon("plus")}Add more</button>`);
     },
     arrived: (s) =>
       head("Arrived", "Everything that got through, newest first") +
       (s.arrived.length
         ? s.arrived
-            .map((a) => `<section><h3>${esc(s.names[a.from])} to ${esc(s.names[other(a.from)])}<span>${count(a.lots.reduce((n, l) => n + l.files, 0))}, ${size(a.lots.reduce((n, l) => n + l.bytes, 0))}</span></h3><ul>${a.lots.map((l) => row(l, l.files, l.bytes, `<button type="button" class="btn" data-u="show" data-v="${esc(l.id)}">Open</button>`)).join("")}</ul></section>`)
+            .map((a) => `<section><h3>${esc(s.names[a.from])} to ${esc(s.names[other(a.from)])}<span>${count(a.lots.reduce((n, l) => n + l.files, 0))}, ${size(a.lots.reduce((n, l) => n + l.bytes, 0))}</span></h3><ul>${a.lots.map((l) => row(l, l.files, l.bytes, s.canOpen === false ? "" : `<button type="button" class="btn" data-u="show" data-v="${esc(l.id)}">Open</button>`)).join("")}</ul></section>`)
             .join("")
         : `<p class="none">Nothing yet. Send something and it will be listed here.</p>`),
     link: (s) => {
+      const phone = me(s) === "phone",
+        peer = s.names[phone ? "pc" : "phone"];
+      const notes = [
+        s.problem ? `<p class="none" role="alert">${esc(s.problem)}</p>` : "",
+        s.lastDrop ? `<p class="none">Last drop: ${esc(s.lastDrop)}.</p>` : "",
+        s.network?.radio ? `<p class="none">Wi-Fi network: ${esc(s.network.radio)}.</p>` : "",
+        s.network?.warning ? `<p class="warn" role="alert">${esc(s.network.warning)}</p>` : "",
+      ].join("");
+      const leave = (label: string) => `<button type="button" class="btn wide" data-u="off">${label}</button>`;
       if (s.link === "on") {
         const stats = [
           s.internetBytes === null ? "" : `<div><b>${size(s.internetBytes)}</b><small>of internet used</small></div>`,
-          s.band ? `<div><b>${esc(s.band)}</b><small>direct Wi-Fi</small></div>` : "",
+          s.band && !s.network ? `<div><b>${esc(s.band)}</b><small>direct Wi-Fi</small></div>` : "",
         ].join("");
-        return head(`Connected to ${esc(s.names.phone)}`, `The laptop makes its own Wi-Fi and the phone joins it.${noInternet(s) ? " Your router is not involved, so none of your internet quota is used." : ""}`) + (stats && `<div class="stat">${stats}</div>`) + `<button type="button" class="btn wide" data-u="off">Disconnect</button>`;
+        return head(`Connected to ${esc(peer)}`, `The laptop makes its own Wi-Fi and the phone joins it.${noInternet(s) ? " Your router is not involved, so none of your internet quota is used." : ""}`) + (stats && `<div class="stat">${stats}</div>`) + notes + leave(phone ? "Leave the network" : "Disconnect");
       }
-      const why = s.problem ? `<p class="none">${esc(s.problem)}</p>` : "";
-      if (s.link === "lost")
-        return head(`${esc(s.names.phone)} went out of range`, "What already arrived is safe. Sending carries on from the same file when the phone is back.") + why + `<button type="button" class="btn main wide" data-u="on">${icon("wifi")}Phone is back</button>`;
+      const lost = s.link === "lost" ? "What already arrived is safe. It carries on from the same place once the two connect again." : "";
+      if (phone) {
+        const field = (k: keyof Details, label: string, extra = "") =>
+          `<label class="field">${label}<input id="f-${k}" data-f="${k}" value="${esc(form[k])}" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" ${extra}></label>`;
+        return (
+          head(s.reconnecting ? "Reconnecting by itself…" : "Connect to the laptop", lost || "Press the button on the laptop, then type what it shows. The code is only needed the first time.") +
+          notes +
+          field("name", "Network name") +
+          field("password", "Password") +
+          field("code", "6-digit code (leave empty when connecting again)", 'inputmode="numeric"') +
+          `<button type="button" class="btn main wide" data-u="join" ${connecting ? "disabled" : ""}>${icon("wifi")}${connecting ? "Joining. Tap Connect if Android asks." : "Connect to the laptop"}</button>` +
+          (s.link === "lost" ? leave("Leave the network") : "")
+        );
+      }
       const code = s.pairing
         ? `${s.pairing.qr ? `<div class="qr"><img src="${esc(s.pairing.qr)}" alt="Pairing code"></div>` : ""}<p class="code">${esc(s.pairing.code)}</p>`
         : "";
-      return head("Connect your phone", "Open the app on the phone and enter the code on the laptop's screen. You only do this once.") + code + why + `<button type="button" class="btn main wide" data-u="on">${icon("wifi")}Connect</button><p class="none">The laptop turns on its own Wi-Fi, and the phone joins.</p>`;
+      if (s.network)
+        return (
+          head(s.link === "lost" ? "The link to the phone dropped" : "Waiting for the phone", lost || "Open Boxcar on the phone and type these in.") +
+          `<dl class="join"><dt>Network name</dt><dd>${esc(s.network.name)}</dd><dt>Password</dt><dd>${esc(s.network.password.replace(/(.{4})(?=.)/g, "$1 "))}</dd><dt>Code</dt><dd>${s.pairing ? esc(s.pairing.code) : "none showing (only needed the first time)"}</dd></dl>` +
+          notes +
+          (backend.newCode ? `<button type="button" class="btn wide" data-u="code">New code</button>` : "") +
+          leave("Stop the Wi-Fi network")
+        );
+      return (
+        head("Connect your phone", lost || "Open the app on the phone and enter what the laptop shows. The code is only needed once.") +
+        code +
+        notes +
+        `<button type="button" class="btn main wide" data-u="on" ${connecting ? "disabled" : ""}>${icon("wifi")}${connecting ? "Starting. Your computer may ask for its password." : "Start the Wi-Fi network"}</button><p class="none">The laptop turns on its own Wi-Fi, and the phone joins.</p>`
+      );
     },
-    set: (s) =>
-      head("Settings") +
-      `<ul class="sets"><li><div><b>Save on the phone in</b><small>Photos go to the gallery, the rest to Downloads</small></div></li><li><div><b>If a file is already there</b></div>${seg(s, "same", { both: "Keep both", skip: "Skip it" })}</li><li><div><b>Ask before receiving</b><small>Say yes on the other device each time</small></div><button type="button" role="switch" class="sw" aria-label="Ask before receiving" aria-checked="${s.settings.ask}" data-u="ask"></button></li><li><div><b>Speed</b><small>Gentle leaves the laptop free for other work</small></div>${seg(s, "speed", { full: "Full", easy: "Gentle" })}</li></ul>`,
+    set: (s) => {
+      const toggle = (label: string, on: boolean, u: string) =>
+        `<button type="button" role="switch" class="sw" aria-label="${label}" aria-checked="${on}" data-u="${u}"></button>`;
+      const where = me(s) === "phone" ? "Download/Boxcar" : "Downloads, in a folder called Boxcar";
+      const rows = [
+        `<li><div><b>Received files are saved in</b><small>${where}. Nothing is overwritten.</small></div></li>`,
+        s.settings.same === undefined ? "" : `<li><div><b>If a file is already there</b></div>${seg(s, "same", { both: "Keep both", skip: "Skip it" })}</li>`,
+        `<li><div><b>Ask before receiving</b><small>Say yes on this device each time</small></div>${toggle("Ask before receiving", s.settings.ask, "ask")}</li>`,
+        s.settings.speed === undefined ? "" : `<li><div><b>Speed</b><small>Gentle leaves the laptop free for other work</small></div>${seg(s, "speed", { full: "Full", easy: "Gentle" })}</li>`,
+        setup?.missing.length ? `<li><div><b>Needs setup</b><small>Something is missing</small></div><button type="button" class="btn" data-u="setup">Show</button></li>` : "",
+      ];
+      const updates =
+        autoCheck === null
+          ? version
+            ? `<p class="none">Boxcar ${esc(version)}</p>`
+            : ""
+          : `<h3>Updates<span>${version ? `Boxcar ${esc(version)}` : ""}</span></h3><ul class="sets"><li><div><b>Check by itself</b><small>The only thing Boxcar uses the internet for</small></div>${toggle("Check for updates by itself", autoCheck, "auto")}</li></ul>` +
+            (update?.available ? `<p class="none"><b>Version ${esc(update.version)} is ready.</b></p>${update.notes ? `<p class="none notes">${esc(update.notes)}</p>` : ""}<button type="button" class="btn main wide" data-u="update" ${updating ? "disabled" : ""}>Install it</button>` : "") +
+            (updateSaid ? `<p class="none" role="status">${esc(updateSaid)}</p>` : "") +
+            `<button type="button" class="btn wide" data-u="check" ${updating ? "disabled" : ""}>Check for updates</button>`;
+      return head("Settings") + `<ul class="sets">${rows.join("")}</ul>` + updates;
+    },
+    setup: (s) => {
+      if (!setup?.missing.length) return head("All set", esc(setupSaid));
+      return (
+        head("Needs setup", "Boxcar needs a few things first.") +
+        `<ul class="needs">${setup.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` +
+        (setup.manual ? `<pre class="steps">${esc(setup.manual)}</pre>` : "") +
+        (setupSaid ? `<p class="none" role="status">${esc(setupSaid)}</p>` : "") +
+        (setup.canInstall ? `<button type="button" class="btn main wide" data-u="install" ${installing ? "disabled" : ""}>${me(s) === "phone" ? "Allow" : "Install"}</button>` : "") +
+        (commands(setup.manual) ? `<button type="button" class="btn wide" data-u="copy">Copy the command</button>` : "") +
+        `<button type="button" class="btn wide" data-u="recheck">Check again</button>`
+      );
+    },
     room: (s) =>
       head("That will not fit", `${esc(s.names[other(s.from)])} is short by ${size(shortBy(s))}. Take something out and try again.`) +
       `<button type="button" class="btn main wide" data-u="list">Choose what to take out</button>`,
@@ -112,11 +274,13 @@ export function createUI(backend: Backend, wagons: Wagons) {
     const top = box.querySelector(".in")?.scrollTop ?? 0,
       a = document.activeElement as HTMLElement | null,
       { u, v } = a?.dataset ?? {},
-      id = a?.id;
+      id = a?.id,
+      caret = a instanceof HTMLInputElement && a.type !== "file" ? a.selectionStart : null;
     painted = html;
     box.innerHTML = `<div class="in">${html}</div>`;
     box.querySelector(".in")!.scrollTop = top;
     (id ? box.querySelector<HTMLElement>("#" + CSS.escape(id)) : u ? box.querySelector<HTMLElement>(`[data-u="${u}"]${v ? `[data-v="${CSS.escape(v)}"]` : ""}`) : null)?.focus();
+    if (caret !== null) (document.activeElement as HTMLInputElement).setSelectionRange?.(caret, caret);
   }
   const shut = () => box.open && box.close();
 
@@ -124,6 +288,8 @@ export function createUI(backend: Backend, wagons: Wagons) {
   function go() {
     const s = S();
     if (s.run === "go") return void run(backend.pause());
+    // a paused trip may be carried on, or changed, while the link is away
+    if (s.run === "pause") return void run(backend.start());
     if (s.link !== "on") return show("link");
     if (s.run === "done" || !pieces(s).length) return show("add");
     if (shortBy(s) > 0) return show("room");
@@ -139,7 +305,14 @@ export function createUI(backend: Backend, wagons: Wagons) {
       k = b.dataset.k;
     if (u === "close") shut();
     else if (u === "put") void run(backend.add({ suggestion: v }), `${S().suggestions?.find((f) => f.id === v)?.name ?? "Folder"} added`);
-    else if (u === "pick") void run(backend.add({ pick: v === "folder" ? "folder" : "files" }));
+    else if (u === "pick") {
+      const before = S().lots.length;
+      void run(
+        backend.add({ pick: v === "folder" ? "folder" : "files" }).then(() => {
+          if (S().lots.length > before && open === "add") shut();
+        }),
+      );
+    }
     else if (u === "cut") {
       const l = lot(v);
       if (l) void run(backend.remove(l.pieces.map((p) => p.id)));
@@ -147,7 +320,30 @@ export function createUI(backend: Backend, wagons: Wagons) {
       const l = lot(v);
       if (l) void run(backend.first(v), `${l.name} goes first`);
     } else if (u === "show") void run(backend.open(v));
-    else if (u === "on") void run(backend.connect().then(() => void shut()));
+    else if (u === "on") void connect();
+    else if (u === "join") void connect({ ...form });
+    else if (u === "code") void run(backend.newCode!());
+    else if (u === "yes" || u === "no") void run(backend.answer!(u === "yes"));
+    else if (u === "install") void install();
+    else if (u === "recheck") void checkSetup();
+    else if (u === "copy")
+      void navigator.clipboard.writeText(commands(setup?.manual ?? "")).then(
+        () => say("Copied"),
+        () => say("Could not copy: select the command and copy it."),
+      );
+    else if (u === "check") void checkUpdate(false);
+    else if (u === "update") void installUpdate();
+    else if (u === "auto")
+      void run(
+        system!.setAutoCheck(!autoCheck).then(() => {
+          autoCheck = !autoCheck;
+          again();
+        }),
+      );
+    else if (u === "hide") {
+      hidden = $("#note").textContent ?? "";
+      $("#note").hidden = true;
+    }
     else if (u === "off") void run(backend.disconnect());
     else if (u === "seg") void run(k === "same" ? backend.setSetting("same", v as Settings["same"]) : backend.setSetting("speed", v as Settings["speed"]));
     else if (u === "ask") void run(backend.setSetting("ask", !S().settings.ask));
@@ -162,6 +358,11 @@ export function createUI(backend: Backend, wagons: Wagons) {
     shut();
     void run(backend.drop([...files]), `${count(n)} added`);
   };
+  document.addEventListener("input", (e) => {
+    const i = e.target as HTMLInputElement;
+    const f = i.dataset?.f as keyof Details | undefined;
+    if (f) form[f] = i.value;
+  });
   document.addEventListener("change", (e) => {
     const i = e.target as HTMLInputElement;
     if (i.id === "own" && i.files) take(i.files);
@@ -183,35 +384,68 @@ export function createUI(backend: Backend, wagons: Wagons) {
     el.innerHTML = html;
     return true;
   };
+  const note = document.body.appendChild(Object.assign(document.createElement("div"), { id: "note", hidden: true }));
+  note.setAttribute("role", "status");
+  let hidden = "",
+    offered = false;
   function words(s: Snapshot) {
-    const chip = s.link === "on" ? (noInternet(s) ? "Direct Wi-Fi, no internet used" : "Direct Wi-Fi") : s.link === "lost" ? "Out of range" : "Connect a phone";
-    paint($("#bar"), `<div class="way" role="group" aria-label="Direction"><b>${esc(s.names[s.from])}</b><button type="button" class="ib" data-u="swap" aria-label="Swap direction" title="Swap direction">${icon("swap")}</button><b>${esc(s.names[other(s.from)])}</b></div><button type="button" class="chip ${s.link}" data-u="link">${icon(s.link === "on" ? "wifi" : "off", 20)}<span>${chip}</span></button><span class="sp"></span><button type="button" class="ib" data-u="list" aria-label="See the list" title="See the list">${icon("list")}</button><button type="button" class="ib" data-u="arrived" aria-label="Arrived" title="Arrived">${icon("tray")}</button><button type="button" class="ib" data-u="set" aria-label="Settings" title="Settings">${icon("gear")}</button>`);
+    const phone = me(s) === "phone";
+    const chip =
+      s.link === "on"
+        ? noInternet(s)
+          ? "Direct Wi-Fi, no internet used"
+          : "Direct Wi-Fi"
+        : s.reconnecting
+          ? "Reconnecting"
+          : s.link === "lost"
+            ? "Link lost"
+            : s.network
+              ? "Waiting for phone"
+              : phone
+                ? "Connect to laptop"
+                : "Connect a phone";
+    const way =
+      s.canSwap === false
+        ? `<span class="to">to</span>`
+        : `<button type="button" class="ib" data-u="swap" aria-label="Swap direction" title="Swap direction">${icon("swap")}</button>`;
+    paint($("#bar"), `<div class="way" role="group" aria-label="Direction"><b>${esc(s.names[s.from])}</b>${way}<b>${esc(s.names[other(s.from)])}</b></div><button type="button" class="chip ${s.link}" data-u="link">${icon(s.link === "on" ? "wifi" : "off", 20)}<span>${chip}</span></button><span class="sp"></span><button type="button" class="ib" data-u="list" aria-label="See the list" title="See the list">${icon("list")}</button><button type="button" class="ib" data-u="arrived" aria-label="Arrived" title="Arrived">${icon("tray")}</button><button type="button" class="ib" data-u="set" aria-label="Settings" title="Settings">${icon("gear")}</button>`);
+
+    // one line of news above the train: a problem, or how the last trip went
+    const news = s.problem ?? s.network?.warning ?? (s.run === "done" ? (s.outcome?.detail ?? "") : "");
+    if (news !== hidden) hidden = "";
+    note.hidden = !news || news === hidden;
+    note.className = s.problem || s.network?.warning ? "bad" : "";
+    paint(note, `<span>${esc(news)}</span><button type="button" class="ib" data-u="hide" aria-label="Hide this">${icon("x", 18)}</button>`);
+
     const t = totals(s),
-      net = s.internetBytes === null ? "" : `, ${size(s.internetBytes)} of internet`;
+      net = s.internetBytes === null ? "" : `, ${size(s.internetBytes)} of internet`,
+      stop = `<button type="button" class="btn" data-u="stop">Stop here</button>`;
     let h: string;
-    if (s.link === "lost" && busy(s)) h = `<h1 class="word">Bridge is up</h1><h2>${count(t.gotN)} already arrived</h2><div class="acts"><button type="button" class="btn main" data-u="on">Phone is back</button></div>`;
-    else if (s.run === "done") h = `<h1 class="word">All ${t.n.toLocaleString("en")} arrived</h1><h2>${size(t.all)}${net}</h2><div class="acts"><button type="button" class="btn main" data-u="arrived">Open</button><button type="button" class="btn" data-u="fresh">Send more</button></div>`;
-    else if (busy(s)) h = `<h1 id="num"></h1><h2>${s.run === "pause" ? "files waiting" : "files still to go"}</h2><p id="eta"></p>${s.run === "pause" ? '<div class="acts"><button type="button" class="btn" data-u="stop">Stop here</button></div>' : ""}`;
+    if (s.offer) h = `<h1 class="word">Receive ${count(s.offer.files)}?</h1><h2>${size(s.offer.bytes)} from ${esc(s.names[other(me(s))])}</h2><div class="acts"><button type="button" class="btn main" data-u="yes">Yes</button><button type="button" class="btn" data-u="no">No</button></div>`;
+    else if (s.link === "lost" && busy(s)) h = `<h1 class="word">Bridge is up</h1><h2>${count(t.gotN)} already arrived</h2><div class="acts"><button type="button" class="btn main" data-u="link">Connection</button>${stop}</div>`;
+    else if (s.run === "done") h = `<h1 class="word">${s.outcome ? esc(s.outcome.title) : `All ${t.n.toLocaleString("en")} arrived`}</h1><h2>${size(t.all)}${net}</h2><div class="acts"><button type="button" class="btn main" data-u="arrived">${s.canOpen === false ? "See" : "Open"}</button><button type="button" class="btn" data-u="fresh">Send more</button></div>`;
+    else if (busy(s)) h = `<h1 id="num"></h1><h2>${s.run === "pause" ? "files waiting" : "files still to go"}</h2><p id="eta"></p>${s.run === "pause" ? `<div class="acts">${stop}</div>` : ""}`;
     else if (!t.n) h = `<h1 class="word">Load the train</h1><h2>Any files, as many as you like</h2><div class="acts"><button type="button" class="btn main" data-u="add">${icon("plus")}Add files</button></div>`;
     else {
       const time = timeLeft(t.all, s.speed);
-      h = `<h1>${t.n.toLocaleString("en")}</h1><h2>files, ${size(t.all)}</h2><p>${time ? `${time} to` : "to"} ${esc(s.names[other(s.from)])}</p>`;
+      h = `<h1>${t.n.toLocaleString("en")}</h1><h2>${t.n === 1 ? "file" : "files"}, ${size(t.all)}</h2><p>${time ? `${time} to` : "to"} ${esc(s.names[other(s.from)])}</p>`;
     }
     paint($("#say"), h);
     const eta = document.querySelector("#eta");
     if (eta) {
-      const time = timeLeft(t.left, s.speed);
-      eta.textContent = `${size(t.left)}${time ? `, ${time}` : ""}`;
+      const time = timeLeft(t.left, s.speed),
+        rate = s.speed ? `, ${(s.speed / 1e6).toFixed(1)} MB/s` : "";
+      eta.textContent = `${size(t.left)}${rate}${time ? `, ${time}` : ""}`;
       $("#num").textContent = t.leftN.toLocaleString("en");
     }
-    $("#word").textContent = s.run === "done" ? "Arrived" : s.link === "lost" && s.run === "go" ? "Waiting for phone" : s.run === "go" && s.link === "on" ? "Pull back to stop" : s.run === "pause" ? "Pull to carry on" : "Pull to go";
+    $("#word").textContent = s.run === "done" ? "Arrived" : s.link === "lost" && s.run === "go" ? `Waiting for ${phone ? "laptop" : "phone"}` : s.run === "go" && s.link === "on" ? "Pull back to stop" : s.run === "pause" ? "Pull to carry on" : "Pull to go";
     $("#stick").setAttribute("aria-valuenow", String(+(s.run === "go" && s.link === "on")));
   }
   let shown = -1;
   function strip(s: Snapshot) {
     const u = $("#cars"),
       x = u.scrollLeft;
-    const changed = paint(u, wagons.cars.map((c, i) => `<li class="${c.pieces.every(here) ? "in" : ""}" style="--c:${KIND_COLOR[c.kind]}"><button type="button" data-car="${i}"><u></u>${c.pieces.every(here) ? icon("check") : icon(c.kind)}<b>${esc(c.lot.name)}</b><small>${count(carFiles(c), c.kind)}<br>${size(carBytes(c))}</small></button></li>`).join("") + (busy(s) || s.run === "done" ? "" : `<li class="plus"><button type="button" data-u="add">${icon("plus")}Add</button></li>`));
+    const changed = paint(u, wagons.cars.map((c, i) => `<li class="${c.pieces.every(here) ? "in" : ""}" style="--c:${KIND_COLOR[c.kind]}"><button type="button" data-car="${i}"><u></u>${c.pieces.every(here) ? icon("check") : icon(c.kind)}<b>${esc(c.lot.name)}</b><small>${count(carFiles(c), c.kind)}<br>${size(carBytes(c))}</small></button></li>`).join("") + (busy(s) || s.run === "done" || s.offer ? "" : `<li class="plus"><button type="button" data-u="add">${icon("plus")}Add</button></li>`));
     if (changed) u.scrollLeft = x;
     const i = wagons.current();
     if (i !== shown) {
@@ -233,7 +467,8 @@ export function createUI(backend: Backend, wagons: Wagons) {
   function card(c: Car, x: number, y: number) {
     const wait = c.pieces.every((p) => p.state === "wait"),
       first = wagons.cars.find((k) => k.pieces.every((p) => p.state === "wait"));
-    tag.innerHTML = `<div><b>${esc(c.lot.name)}${c.parts > 1 ? `, wagon ${c.part + 1} of ${c.parts}` : ""}</b><small>${count(carFiles(c), c.kind)}, ${size(carBytes(c))}</small></div>${wait ? `${first?.lot.id !== c.lot.id ? `<button type="button" class="ib" id="fst" aria-label="Send this folder first" title="Send first" style="background:var(--wash)">${icon("first")}</button>` : ""}<button type="button" class="btn" id="out">Take off</button>` : c.pieces.every(here) ? icon("check") : ""}`;
+    const edit = wait && mine(S());
+    tag.innerHTML = `<div><b>${esc(c.lot.name)}${c.parts > 1 ? `, wagon ${c.part + 1} of ${c.parts}` : ""}</b><small>${count(carFiles(c), c.kind)}, ${size(carBytes(c))}</small></div>${edit ? `${first?.lot.id !== c.lot.id ? `<button type="button" class="ib" id="fst" aria-label="Send this folder first" title="Send first" style="background:var(--wash)">${icon("first")}</button>` : ""}<button type="button" class="btn" id="out">Take off</button>` : c.pieces.every(here) ? icon("check") : ""}`;
     tag.hidden = false;
     tagKey = c.key;
     const w = tag.offsetWidth,
@@ -300,6 +535,8 @@ export function createUI(backend: Backend, wagons: Wagons) {
     }
   });
 
+  void meet();
+
   return {
     say,
     card,
@@ -309,6 +546,9 @@ export function createUI(backend: Backend, wagons: Wagons) {
       const s = S();
       words(s);
       strip(s);
+      // a new offer is answered on the main screen, so nothing may cover it
+      if (s.offer && !offered) shut();
+      offered = !!s.offer;
       if (!tag.hidden && !wagons.cars.some((c) => c.key === tagKey)) tag.hidden = true;
       again();
     },

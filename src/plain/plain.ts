@@ -14,7 +14,7 @@ export function createPlain(host: HTMLElement, backend: Backend) {
     for (const k of ["pc", "phone"] as const) {
       const d = el.querySelector(`[data-d="${k}"]`)!, src = k === s.from;
       d.querySelector("b")!.textContent = (src ? t.leftN : t.gotN).toLocaleString("en");
-      d.querySelector("small")!.textContent = src ? "to go" : s.link === "on" ? "arrived" : s.link === "lost" ? "out of range" : "not connected";
+      d.querySelector("small")!.textContent = src ? "to go" : s.link === "on" ? "arrived" : s.link === "lost" ? "link lost" : "not connected";
       d.querySelector("span")!.textContent = s.names[k];
     }
     // the bar always fills from the sender towards the receiver

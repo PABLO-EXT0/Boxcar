@@ -13,9 +13,9 @@ interface View {
 }
 
 async function start() {
-  const backend = await createBackend();
+  const { backend, system } = await createBackend();
   const wagons = createWagons();
-  const ui = createUI(backend, wagons);
+  const ui = createUI(backend, wagons, system);
   const stage = document.querySelector<HTMLElement>("#stage")!;
   wagons.couple(backend.snapshot());
 

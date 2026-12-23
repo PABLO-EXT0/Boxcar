@@ -1,13 +1,14 @@
 //! Boxcar: the app around the link.
 //!
-//! For now this is the plain test screen (task 1d): thin commands over
-//! `boxcar_screen::Screen`, which has the logic and the tests.
+//! The logic is in `boxcar_screen`; `bridge` is what the screen can call, and
+//! `computer` or `phone` is the platform behind it.
 
 use std::sync::Arc;
 
 use boxcar_screen::Screen;
 use tauri::Manager;
 
+mod bridge;
 #[cfg(desktop)]
 mod computer;
 #[cfg(mobile)]
@@ -18,21 +19,6 @@ mod setup;
 use computer as device;
 #[cfg(mobile)]
 use phone as device;
-
-#[tauri::command]
-fn test_is_phone() -> bool {
-    cfg!(mobile)
-}
-
-#[tauri::command]
-fn test_view(screen: tauri::State<'_, Arc<Screen>>) -> boxcar_screen::View {
-    screen.view()
-}
-
-#[tauri::command]
-fn test_stop_transfer(screen: tauri::State<'_, Arc<Screen>>) {
-    screen.stop_transfer();
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -48,25 +34,35 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
-        .manage(boxcar_hotspot::Hotspot);
+        .manage(boxcar_hotspot::Hotspot)
+        // Files and folders dropped on the window go on the train. The paths
+        // come from the system, not from the page.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                computer::dropped(window.app_handle(), paths.clone());
+            }
+        });
+
+    // The transfer's commands are in `bridge`; these are about the app itself.
+    let transfer = bridge::handler();
+    let app: fn(tauri::ipc::Invoke) -> bool =
+        tauri::generate_handler![setup::setup_check, setup::setup_run];
 
     builder
         .setup(|app| {
-            let platform = device::platform(app.handle())?;
+            let (platform, device) = device::platform(app.handle())?;
             app.manage(Screen::new(platform));
+            let device: Arc<dyn bridge::Device> = Arc::new(device);
+            app.manage(device);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            test_is_phone,
-            test_view,
-            test_stop_transfer,
-            device::test_connect,
-            device::test_new_code,
-            device::test_send,
-            device::test_disconnect,
-            setup::setup_check,
-            setup::setup_run,
-        ])
+        .invoke_handler(move |invoke| {
+            if invoke.message.command().starts_with("bridge_") {
+                transfer(invoke)
+            } else {
+                app(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Boxcar");
 }

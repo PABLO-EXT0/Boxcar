@@ -26,3 +26,11 @@ tauri-plugin-files = { path = "../crates/tauri-plugin-files" }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 boxcar-hotspot = { path = "../crates/hotspot" }
 tauri-plugin-dialog = "2"
+
+# The command tests use Tauri's mock window. Linux only: on Windows a test
+# program that links Tauri's window parts does not start.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde_json = "1"
+tempfile = "3"

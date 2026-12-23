@@ -207,11 +207,13 @@ dependencies = [
  "boxcar-pairing",
  "boxcar-screen",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-files",
  "tauri-plugin-link",
+ "tempfile",
  "tokio",
 ]
 
@@ -260,6 +262,7 @@ dependencies = [
  "boxcar-engine",
  "boxcar-pairing",
  "serde",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use boxcar_engine::StdStore;
 use boxcar_pairing::Store;
-use boxcar_screen::{Chosen, Link, Platform, Power, Redial, Screen, State, View};
+use boxcar_screen::{Chosen, Link, Platform, Power, Redial, Run, Screen, Side, View};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -96,6 +96,13 @@ fn device(dir: &Path, name: &str, redial: Option<Redial>) -> (Arc<Screen>, Power
     let powers: Powers = Arc::default();
     let log = powers.clone();
     let platform = Platform {
+        me: if redial.is_some() {
+            Side::Phone
+        } else {
+            Side::Pc
+        },
+        settings: None,
+        can_open: false,
         identity: Store::open(dir.join("identity.json"), name).unwrap(),
         source: store.clone(),
         sink: store,
@@ -127,12 +134,12 @@ async fn pair() -> Pair {
         Box::pin(async move { TcpStream::connect(to).await.map_err(|e| e.to_string()) })
     });
     let (phone, powers) = device(&tmp.path().join("phone"), "Phone", Some(redial));
-    let code = laptop.view().code.unwrap();
+    let code = laptop.view().pairing.unwrap().code;
     phone
         .connect(TcpStream::connect(to).await.unwrap(), &code)
         .await
         .unwrap();
-    until(&laptop, |v| v.link == Link::Connected).await;
+    until(&laptop, |v| v.link == Link::On).await;
     Pair {
         tmp,
         laptop,
@@ -164,17 +171,17 @@ async fn survives_a_cut(from_phone: bool) {
     } else {
         (&p.laptop, &p.phone, "phone/received")
     };
-    from.send(vec![Chosen {
+    from.add(vec![Chosen {
         key: src,
         name: "big.bin".into(),
+        dirs: Vec::new(),
         size: Some(SIZE as u64),
+        mtime: None,
     }])
     .unwrap();
+    from.start().unwrap();
     for screen in [from, to] {
-        until(screen, |v| {
-            v.transfer.as_ref().is_some_and(|t| t.state == State::Done)
-        })
-        .await;
+        until(screen, |v| v.run == Run::Done).await;
     }
     assert_eq!(
         fs::read(p.tmp.path().join(into).join("big.bin")).unwrap(),
@@ -185,7 +192,7 @@ async fn survives_a_cut(from_phone: bool) {
     let again = p.cable.carried.lock().unwrap()[1].load(Ordering::SeqCst);
     assert!(again < SIZE, "started over: {again} bytes the second time");
     let view = p.phone.view();
-    assert_eq!(view.link, Link::Connected);
+    assert_eq!(view.link, Link::On);
     let why = view.last_drop.unwrap();
     assert!(why.ends_with(". The screen was off"), "{why}");
     let powers = p.powers.lock().unwrap().clone();
@@ -208,7 +215,7 @@ async fn it_gives_up_after_a_few_tries() {
     let p = pair().await;
     p.cable.down.store(true, Ordering::SeqCst);
     p.laptop.disconnect().await;
-    let view = until(&p.phone, |v| v.link == Link::Lost).await;
+    let view = until(&p.phone, |v| v.link == Link::Lost && !v.reconnecting).await;
     assert!(view.problem.unwrap().contains("could not reconnect"));
     assert_eq!(p.powers.lock().unwrap().last(), Some(&Power::Off));
 }
@@ -218,11 +225,41 @@ async fn leaving_stops_the_tries() {
     let p = pair().await;
     p.cable.down.store(true, Ordering::SeqCst);
     p.laptop.disconnect().await;
-    until(&p.phone, |v| v.link == Link::Reconnecting).await;
+    until(&p.phone, |v| v.reconnecting).await;
     p.phone.disconnect().await;
     // Longer than all the tries: nothing may come back to life.
     tokio::time::sleep(Duration::from_secs(1)).await;
     let view = p.phone.view();
     assert_eq!((view.link, view.problem), (Link::Off, None));
     assert_eq!(p.powers.lock().unwrap().last(), Some(&Power::Off));
+}
+
+/// Stopping while the link is down ends the trip here, and on the other device
+/// once the link is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_with_no_link_reaches_the_other_side() {
+    let p = pair().await;
+    let src = p.tmp.path().join("big.bin");
+    fs::write(&src, vec![7u8; SIZE]).unwrap();
+    p.cable.down.store(true, Ordering::SeqCst);
+    p.laptop
+        .add(vec![Chosen {
+            key: src,
+            name: "big.bin".into(),
+            dirs: Vec::new(),
+            size: Some(SIZE as u64),
+            mtime: None,
+        }])
+        .unwrap();
+    p.laptop.start().unwrap();
+    // The cable cuts the first connection part way.
+    let view = until(&p.laptop, |v| v.link == Link::Lost).await;
+    assert_eq!(view.run, Run::Go);
+    until(&p.phone, |v| v.link == Link::Lost).await;
+    p.laptop.stop();
+    assert_eq!(p.laptop.view().run, Run::Idle);
+    p.cable.down.store(false, Ordering::SeqCst);
+    let view = until(&p.phone, |v| v.link == Link::On && v.run == Run::Idle).await;
+    assert!(view.lots.is_empty());
+    assert!(!p.tmp.path().join("phone/received/big.bin").exists());
 }

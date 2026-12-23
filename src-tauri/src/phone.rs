@@ -1,4 +1,4 @@
-//! The phone's half of the test screen: it joins the computer's network.
+//! The phone's half: it joins the computer's network.
 
 use std::fs::File;
 use std::io;
@@ -10,11 +10,13 @@ use std::time::Duration;
 
 use boxcar_engine::{PartFile, PartId, Sink, Source, SourceFile, StdStore};
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{Chosen, Platform, Power, Redial, Screen};
-use tauri::{AppHandle, Manager, State};
-use tauri_plugin_files::{Destination, FilesExt, NewFile};
+use boxcar_screen::{Platform, Power, Redial, Screen, Side};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_files::{Destination, FilesExt, NewFile, Picked as FilePicked};
 use tauri_plugin_link::{JoinRequest, LinkExt, LinkInfo, Status};
 use tokio::net::{TcpSocket, TcpStream};
+
+use crate::bridge::{Details, Device, Task};
 
 /// The network last joined, to join it again after a drop. Kept in memory only.
 #[derive(Clone, Default)]
@@ -30,9 +32,9 @@ impl Joined {
     }
 }
 
-struct Picked(AppHandle);
+struct Sources(AppHandle);
 
-impl Source for Picked {
+impl Source for Sources {
     fn open(&self, key: &Path) -> io::Result<Box<dyn SourceFile>> {
         let id = key.to_str().ok_or(io::ErrorKind::InvalidInput)?;
         let file = self.0.files().open_read(id).map_err(io::Error::other)?;
@@ -97,7 +99,9 @@ impl Downloads {
     }
 }
 
-pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>> {
+pub struct Phone(AppHandle);
+
+pub fn platform(app: &AppHandle) -> Result<(Platform, Phone), Box<dyn std::error::Error>> {
     let data = app.path().app_data_dir()?;
     let root = data.join("incoming");
     let private = StdStore::new(root.clone());
@@ -105,9 +109,12 @@ pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>>
     let _ = private.clean_older_than(Duration::from_secs(7 * 24 * 3600));
     let joined = Joined::default();
     app.manage(joined.clone());
-    Ok(Platform {
+    let platform = Platform {
+        me: Side::Phone,
+        settings: Some(data.join("settings.json")),
+        can_open: false,
         identity: Store::open(data.join("identity.json"), "Phone")?,
-        source: Arc::new(Picked(app.clone())),
+        source: Arc::new(Sources(app.clone())),
         sink: Arc::new(Downloads {
             app: app.clone(),
             private,
@@ -120,7 +127,8 @@ pub fn platform(app: &AppHandle) -> Result<Platform, Box<dyn std::error::Error>>
             let app = app.clone();
             Arc::new(move || note(&app))
         },
-    })
+    };
+    Ok((platform, Phone(app.clone())))
 }
 
 /// One thread makes the calls, so that they arrive in order: the files plugin
@@ -191,27 +199,34 @@ fn note(app: &AppHandle) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(". "))
 }
 
-/// Joins the computer's network, then pairs (with `code`) or connects again
+/// Joins the computer's network, then pairs (with a code) or connects again
 /// (without).
-#[tauri::command]
-pub async fn test_connect(
+async fn connect(
     app: AppHandle,
-    screen: State<'_, Arc<Screen>>,
-    name: String,
-    password: String,
-    code: String,
+    screen: Arc<Screen>,
+    details: Option<Details>,
 ) -> Result<(), String> {
-    screen.set_problem(None);
     let asking = app.clone();
     let _ = tauri::async_runtime::spawn_blocking(move || {
         asking.files().request_notification_permission()
     })
     .await;
-    let request = JoinRequest {
-        ssid: name.trim().to_owned(),
-        passphrase: password.chars().filter(|c| !c.is_whitespace()).collect(),
-        bssid: None,
-        timeout_ms: None,
+    let (request, code) = match details {
+        Some(d) => (
+            JoinRequest {
+                ssid: d.name.trim().to_owned(),
+                passphrase: d.password.chars().filter(|c| !c.is_whitespace()).collect(),
+                bssid: None,
+                timeout_ms: None,
+            },
+            d.code,
+        ),
+        None => (
+            app.state::<Joined>()
+                .get()
+                .ok_or("Type the network name and password shown on the computer.")?,
+            String::new(),
+        ),
     };
     app.state::<Joined>().set(&request);
     let link = app
@@ -267,37 +282,32 @@ async fn reach(app: &AppHandle, link: &LinkInfo) -> Result<TcpStream, String> {
     Err(format!("The phone joined the network but could not reach Boxcar on the computer ({last}). The computer's firewall may be blocking it."))
 }
 
-#[tauri::command]
-pub fn test_new_code() {}
-
-/// Asks for files and sends them.
-#[tauri::command]
-pub async fn test_send(app: AppHandle, screen: State<'_, Arc<Screen>>) -> Result<(), String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || app.files().pick_files())
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("The file could not be picked ({e})."))?;
-    if picked.files.is_empty() && picked.skipped > 0 {
-        return Err("That file could not be read. Pick a file stored on this phone.".into());
+impl Device for Phone {
+    fn pick(&self, folders: bool) -> Result<FilePicked, String> {
+        let files = self.0.files();
+        let picked = if folders {
+            files.pick_folder()
+        } else {
+            files.pick_files()
+        };
+        picked.map_err(|e| format!("The files could not be picked ({e})."))
     }
-    screen.send(
-        picked
-            .files
-            .into_iter()
-            .map(|f| Chosen {
-                key: f.id.into(),
-                name: f.name,
-                size: f.size,
-            })
-            .collect(),
-    )
-}
 
-#[tauri::command]
-pub async fn test_disconnect(app: AppHandle, screen: State<'_, Arc<Screen>>) -> Result<(), String> {
-    screen.disconnect().await;
-    app.link()
-        .leave()
-        .await
-        .map_err(|e| format!("The phone could not leave the network ({e}). Closing the app will."))
+    fn connect(&self, screen: Arc<Screen>, details: Option<Details>) -> Task {
+        Box::pin(connect(self.0.clone(), screen, details))
+    }
+
+    fn disconnect(&self, screen: Arc<Screen>) -> Task {
+        let app = self.0.clone();
+        Box::pin(async move {
+            screen.disconnect().await;
+            app.link().leave().await.map_err(|e| {
+                format!("The phone could not leave the network ({e}). Closing the app will.")
+            })
+        })
+    }
+
+    fn open(&self, _: &str) -> Result<(), String> {
+        Err("Open the Files app: received files are in Download/Boxcar.".into())
+    }
 }

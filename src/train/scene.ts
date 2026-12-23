@@ -134,7 +134,7 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
     g.fillStyle = "#fff8e8"; g.textAlign = "center";
     const big = k === "pc" ? 84 : 138, y = k === "pc" ? 92 : 220;
     g.font = `400 ${big}px Paytone`; g.fillText(n.toLocaleString("en"), W / 2, y);
-    g.font = `700 ${big * 0.44}px Figtree`; g.fillText(src ? "to go" : s.link === "on" ? "arrived" : s.link === "lost" ? "out of range" : "not connected", W / 2, y + big * 0.54);
+    g.font = `700 ${big * 0.44}px Figtree`; g.fillText(src ? "to go" : s.link === "on" ? "arrived" : s.link === "lost" ? "link lost" : "not connected", W / 2, y + big * 0.54);
     e.tx.needsUpdate = true;
     e.n = n;
   }

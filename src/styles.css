@@ -50,3 +50,15 @@ body.over::after{content:"Drop them in";position:fixed;inset:14px;border:5px das
 /* "Waiting for phone" must stay on one line on narrow screens */
 @media(max-width:700px){#word{font-size:14px;white-space:nowrap}}
 @media(max-width:700px){#plain .dev{width:170px}#plain .dev.phone{width:120px}}
+
+/* joined to the real app */
+.way .to{color:var(--mute);padding:0 10px;line-height:44px}
+#note{position:absolute;z-index:2;left:50%;top:80px;transform:translateX(-50%);width:max-content;max-width:min(640px,calc(100vw - 24px));display:flex;gap:8px;align-items:center;background:var(--paper);border-radius:18px;padding:6px 6px 6px 18px;font-size:15px;box-shadow:0 10px 30px -14px #0007;user-select:text;-webkit-user-select:text}
+#note[hidden]{display:none}#note.bad{border:3px solid var(--alarm)}#note span{max-height:5.6em;overflow:auto}
+#note .ib{width:36px;height:36px}
+.field{display:block;margin-top:12px;font-weight:600;font-size:15px}.field input{display:block;width:100%;font:500 16px Figtree,system-ui,sans-serif;color:var(--ink);background:#fff;border:2px solid var(--mute);border-radius:12px;padding:10px 12px;margin-top:4px;user-select:text;-webkit-user-select:text}
+.join dt{color:var(--mute);font-size:14px;margin-top:10px}.join dd{margin:0;font:700 22px/1.3 ui-monospace,monospace;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.warn{margin-top:12px;border:3px solid var(--alarm);border-radius:12px;padding:8px 12px;font-weight:700;font-size:15px}
+.steps{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);border-radius:14px;padding:12px;font-size:13.5px;user-select:text;-webkit-user-select:text}.notes{white-space:pre-wrap}
+#sheet ul.needs li{min-height:0}
+@media(max-width:700px){#note{top:104px;width:calc(100vw - 24px);justify-content:space-between}#say .acts{flex-wrap:wrap}#say h1.word{font-size:24px}}

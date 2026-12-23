@@ -48,9 +48,17 @@ export interface Arrival {
 }
 
 export interface Settings {
-  same: "both" | "skip";
   ask: boolean;
-  speed: "full" | "easy";
+  /** Left out where the app cannot do it; the screen then does not offer it. */
+  same?: "both" | "skip";
+  speed?: "full" | "easy";
+}
+
+/** What the phone needs to reach the laptop. `code` is empty when connecting again. */
+export interface Details {
+  name: string;
+  password: string;
+  code: string;
 }
 
 export interface Snapshot {
@@ -76,6 +84,22 @@ export interface Snapshot {
   problem: string | null;
   /** What to show while pairing: the code on the laptop's screen and, if there is one, its QR picture. */
   pairing: { code: string; qr?: string } | null;
+  /** Which device this screen is on. Left out means the laptop. */
+  me?: Side;
+  /** The Wi-Fi network the laptop has started. Laptop only. */
+  network?: { name: string; password: string; radio: string | null; warning: string | null } | null;
+  /** Why the link last dropped. Stays after it is back. */
+  lastDrop?: string | null;
+  /** The phone is getting the link back by itself. */
+  reconnecting?: boolean;
+  /** Something the other device wants to send, waiting for a yes or no. */
+  offer?: { files: number; bytes: number } | null;
+  /** How the finished trip ended, in words. */
+  outcome?: { title: string; detail: string } | null;
+  /** False where a received folder cannot be shown from the app. */
+  canOpen?: boolean;
+  /** False where the direction is simply whoever adds files. */
+  canSwap?: boolean;
   /** Ready-made folders offered in the add sheet (the demo's sample folders). */
   suggestions?: { id: string; name: string; kind: Kind; files: number }[];
 }
@@ -102,7 +126,12 @@ export interface Backend {
   swap(): Promise<void>;
   /** Empty the finished trip so that more can be added (run goes from "done" to "idle"). */
   clear(): Promise<void>;
-  connect(): Promise<void>;
+  /** The laptop starts its network; the phone joins it, with `details` or as before. */
+  connect(details?: Details): Promise<void>;
+  /** Show a new pairing code. Laptop only. */
+  newCode?(): Promise<void>;
+  /** Say yes or no to `offer`. */
+  answer?(yes: boolean): Promise<void>;
   disconnect(): Promise<void>;
   /** Show an arrived lot's folder. */
   open(lotId: string): Promise<void>;
