@@ -1,0 +1,13 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Join and leave the laptop's network, and hear what happens to the link."
+permissions = [
+  "allow-join",
+  "allow-leave",
+  "allow-status",
+  "allow-register-listener",
+  "allow-remove-listener",
+  "allow-check-permissions",
+  "allow-request-permissions",
+]

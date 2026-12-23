@@ -1,0 +1,20 @@
+[package]
+name = "tauri-plugin-files"
+description = "Picking, saving and keeping a transfer alive (Android), with std paths on computers."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+links = "tauri-plugin-files"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = { version = "2" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+fs4 = "1"

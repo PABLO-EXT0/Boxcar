@@ -1,0 +1,242 @@
+/** A pretend transfer with made-up folders, ported from the mockup. Dev flag only; nothing is sent. */
+import type { Backend, Kind, Lot, Piece, Side, Snapshot } from "../backend/types";
+import { busy, here, other, pieces, totals } from "../model";
+
+const MB = 1e6,
+  GB = 1e9;
+const art = Object.entries(
+  import.meta.glob<string>("./art/*.webp", { eager: true, query: "?url", import: "default" }),
+)
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([, url]) => url);
+
+type Spec = [name: string, kind: Kind, n: number, lo: number, hi: number, stem: string, ext: string];
+const FOLDERS: Record<Side, Spec[]> = {
+  pc: [["Trip photos", "photo", 84, 4, 9, "IMG_20", ".jpg"], ["Lectures", "video", 9, 980, 1620, "Lecture ", ".mp4"], ["Road mix", "song", 32, 7, 12, "Track ", ".mp3"], ["Course notes", "doc", 14, 2, 18, "Notes week ", ".pdf"], ["Harbour film", "video", 1, 4200, 4200, "Harbour film", ".mkv"], ["Game save backup", "zip", 1, 2800, 2800, "Game save backup", ".zip"]],
+  phone: [["Camera", "photo", 64, 3, 8, "PXL_12", ".jpg"], ["Clips", "video", 7, 180, 910, "Clip ", ".mp4"], ["Screenshots", "photo", 23, 1, 3, "Screenshot ", ".png"], ["Voice notes", "song", 11, 2, 14, "Voice note ", ".m4a"]],
+};
+const MORE: Record<Side, Spec[]> = {
+  pc: [["Old photo archive", "photo", 1240, 3, 7, "DSC_0", ".jpg"], ["Podcasts", "song", 12, 38, 90, "Episode ", ".mp3"], ["Wallpapers", "photo", 24, 3, 11, "Wallpaper ", ".png"], ["Season one", "video", 8, 640, 1100, "Episode ", ".mkv"]],
+  phone: [["Whole camera roll", "photo", 980, 2, 8, "PXL_11", ".jpg"], ["Recordings", "song", 9, 12, 60, "Recording ", ".m4a"], ["Scans", "doc", 18, 1, 6, "Scan ", ".pdf"], ["Screen videos", "video", 5, 120, 480, "Screen video ", ".mp4"]],
+};
+
+export function demoBackend(): Backend {
+  let seed = 7,
+    uid = 0;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const listeners = new Set<() => void>();
+  const emit = () => listeners.forEach((f) => f());
+
+  function build([name, kind, n, lo, hi, stem, ext]: Spec, at: number): Lot {
+    const lot: Lot = { id: String(++uid), name, kind, pieces: [] };
+    const per = n > 90 ? Math.ceil(n / 46) : 1;
+    for (let i = 0; i < n; i += per) {
+      const k = Math.min(per, n - i);
+      let b = 0;
+      for (let j = 0; j < k; j++) b += (lo + rnd() * (hi - lo)) * MB;
+      lot.pieces.push({
+        id: String(++uid), kind, files: k, bytes: b, sent: 0, state: "wait",
+        thumb: kind === "photo" || kind === "video" ? art[(at * 3 + (i / per) * 5 + ((i / per / 14) | 0)) % 14 | 0] : undefined,
+        hue: (at + i / per) % 6,
+        name: k > 1 ? `${stem}${i + 1} to ${i + k}` : n === 1 ? stem + ext : stem + String(i + 1).padStart(2, "0") + ext,
+      });
+    }
+    return lot;
+  }
+
+  const out: Record<Side, Lot[]> = { pc: [], phone: [] };
+  for (const side of ["pc", "phone"] as const) FOLDERS[side].forEach((f, i) => out[side].push(build(f, i)));
+
+  const s: Snapshot = {
+    from: "pc",
+    run: "idle",
+    link: "on",
+    names: { pc: "Laptop", phone: "My phone" },
+    lots: out.pc,
+    speed: 68 * MB,
+    internetBytes: 0,
+    free: { pc: 212 * GB, phone: 61 * GB },
+    arrived: [],
+    settings: { same: "both", ask: false, speed: "full" },
+    band: "5 GHz",
+    problem: null,
+    pairing: { code: "DEMO 42" },
+  };
+  const suggest = () => (s.suggestions = MORE[s.from].map(([name, kind, files]) => ({ id: name, name, kind, files })));
+  suggest();
+  const setLots = (l: Lot[]) => (s.lots = out[s.from] = l);
+  let cur: Piece | null = null,
+    got = 0;
+
+  function fresh() {
+    if (s.run !== "done") return;
+    setLots([]);
+    s.run = "idle";
+    cur = null;
+  }
+  function finish() {
+    cur = null;
+    const t = totals(s);
+    if (!t.n) {
+      s.run = "idle";
+      return;
+    }
+    const to = other(s.from);
+    s.free[to] = (s.free[to] ?? 0) - t.all;
+    s.arrived.unshift({
+      from: s.from,
+      lots: s.lots.map((l) => ({
+        id: l.id, name: l.name, kind: l.kind,
+        files: l.pieces.reduce((a, p) => a + p.files, 0),
+        bytes: l.pieces.reduce((a, p) => a + p.bytes, 0),
+      })),
+    });
+    s.run = "done";
+  }
+  function add(lot: Lot) {
+    if (busy(s)) throw new Error("Wait until this trip is over, or stop it first.");
+    fresh();
+    setLots([...s.lots, lot]);
+    emit();
+  }
+
+  const weigh = (p: Piece) => 0.1 + 0.95 * Math.sqrt(p.bytes / GB);
+  function tick(dt: number) {
+    if (s.run !== "go" || s.link !== "on") return;
+    let t = dt * (s.settings.speed === "full" ? 1.15 : 0.55), // demo time: big files take seconds instead of minutes
+      guard = 0;
+    while (t > 0 && guard++ < 12) {
+      if (!cur) {
+        cur = pieces(s).find((p) => !here(p)) ?? null;
+        got = 0;
+        if (!cur) return finish();
+        cur.state = "move";
+      }
+      const w = weigh(cur), need = (1 - got) * w;
+      if (t < need) {
+        got += t / w;
+        cur.sent = got * cur.bytes;
+        t = 0;
+      } else {
+        t -= need;
+        cur.sent = cur.bytes;
+        cur.state = "here";
+        cur = null;
+      }
+    }
+  }
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = Math.min(0.5, (now - last) / 1000);
+    last = now;
+    if (s.run !== "go" || s.link !== "on" || document.hidden) return;
+    tick(dt);
+    emit();
+  }, 50);
+
+  const api: Backend = {
+    snapshot: () => s,
+    subscribe(f) {
+      listeners.add(f);
+      return () => listeners.delete(f);
+    },
+    async add(what) {
+      if (!("suggestion" in what)) return;
+      const spec = MORE[s.from].find((f) => f[0] === what.suggestion);
+      if (spec) add(build(spec, uid % 9));
+    },
+    async drop(files) {
+      // only names, sizes and small previews are read, inside this page
+      const groups: Partial<Record<Kind, File[]>> = {};
+      for (const f of files.slice(0, 400)) {
+        const e = f.name.split(".").pop()!.toLowerCase();
+        const k: Kind = /^image\//.test(f.type) ? "photo" : /^video\//.test(f.type) ? "video" : /^audio\//.test(f.type) ? "song" : /^(pdf|docx?|txt|md|xlsx?|pptx?|csv|odt)$/.test(e) ? "doc" : "zip";
+        (groups[k] ||= []).push(f);
+      }
+      const title = { photo: "Your photos", video: "Your videos", song: "Your music", doc: "Your documents", zip: "Your files" };
+      for (const [k, list] of Object.entries(groups) as [Kind, File[]][])
+        add({
+          id: String(++uid), name: title[k], kind: k,
+          pieces: list.map((f, i) => ({
+            id: String(++uid), kind: k, files: 1, bytes: Math.max(1, f.size), sent: 0, state: "wait", hue: i % 6, name: f.name,
+            thumb: k === "photo" && i < 60 ? URL.createObjectURL(f) : k === "photo" || k === "video" ? art[i % 14] : undefined,
+          })),
+        });
+    },
+    async start() {
+      if (s.link !== "on" || s.run === "done" || !pieces(s).length) return;
+      s.run = "go";
+      emit();
+    },
+    async pause() {
+      if (s.run !== "go") return;
+      s.run = "pause";
+      emit();
+    },
+    async stop() {
+      cur = null;
+      for (const p of pieces(s)) if (!here(p)) Object.assign(p, { state: "wait", sent: 0 });
+      if (pieces(s).some(here)) {
+        setLots(s.lots.map((l) => ({ ...l, pieces: l.pieces.filter(here) })).filter((l) => l.pieces.length));
+        finish();
+      } else s.run = "idle";
+      emit();
+    },
+    async remove(ids) {
+      const set = new Set(ids);
+      if (cur && set.has(cur.id)) cur = null;
+      setLots(s.lots.map((l) => ({ ...l, pieces: l.pieces.filter((p) => here(p) || !set.has(p.id)) })).filter((l) => l.pieces.length));
+      if (busy(s) && !pieces(s).some((p) => !here(p))) finish();
+      emit();
+    },
+    async first(id) {
+      const a = [...s.lots], i = a.findIndex((l) => l.id === id);
+      if (i <= 0) return;
+      const [lot] = a.splice(i, 1);
+      a.splice(Math.max(0, a.findIndex((l) => l.pieces.some((p) => p.state === "wait"))), 0, lot);
+      setLots(a);
+      emit();
+    },
+    async swap() {
+      if (busy(s)) throw new Error("Wait until this trip is over, or stop it first.");
+      if (s.run === "done")
+        for (const side of ["pc", "phone"] as const) out[side] = out[side].filter((l) => !l.pieces.every(here));
+      s.from = other(s.from);
+      s.lots = out[s.from];
+      s.run = "idle";
+      cur = null;
+      suggest();
+      emit();
+    },
+    async clear() {
+      fresh();
+      emit();
+    },
+    async connect() {
+      s.link = "on";
+      emit();
+    },
+    async disconnect() {
+      s.link = "off";
+      emit();
+    },
+    async open(id) {
+      const l = s.arrived.flatMap((a) => a.lots).find((l) => l.id === id);
+      throw new Error(`The app would open the folder "${l?.name ?? id}"`);
+    },
+    async setSetting(key, value) {
+      s.settings = { ...s.settings, [key]: value };
+      emit();
+    },
+  };
+  // for trying out a dropped link by hand or from a screenshot script
+  Object.assign(window, {
+    boxcarDemo: {
+      lose() {
+        s.link = s.link === "on" ? "lost" : "on";
+        emit();
+      },
+    },
+  });
+  return api;
+}

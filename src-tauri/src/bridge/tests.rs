@@ -1,0 +1,220 @@
+//! A computer and a phone on 127.0.0.1, each a Tauri app (with the mock
+//! window) driven only through the commands the screen calls.
+
+use std::fs;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use boxcar_engine::StdStore;
+use boxcar_pairing::Store;
+use boxcar_screen::{Platform, Screen, Side};
+use serde_json::{json, Value};
+use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
+use tauri::{Manager, WebviewWindow};
+use tauri_plugin_files::{Picked, PickedFile};
+use tokio::net::TcpStream;
+
+use super::{Details, Device, Task};
+
+/// Stands in for the pickers and the Wi-Fi: folders from disk, loopback.
+struct Loopback {
+    /// What the next pick returns.
+    pick: Mutex<Vec<PathBuf>>,
+    /// Where the computer listens, once it does.
+    address: Arc<Mutex<Option<SocketAddr>>>,
+}
+
+fn list(path: &Path, dirs: Vec<String>, out: &mut Vec<PickedFile>) {
+    let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+    if path.is_dir() {
+        let mut inner = dirs;
+        inner.push(name);
+        for entry in fs::read_dir(path).unwrap() {
+            list(&entry.unwrap().path(), inner.clone(), out);
+        }
+    } else {
+        out.push(PickedFile {
+            id: path.to_str().unwrap().to_owned(),
+            name,
+            dirs,
+            size: Some(fs::metadata(path).unwrap().len()),
+        });
+    }
+}
+
+impl Device for Loopback {
+    fn pick(&self, _folders: bool) -> Result<Picked, String> {
+        let mut files = Vec::new();
+        for path in self.pick.lock().unwrap().iter() {
+            list(path, Vec::new(), &mut files);
+        }
+        Ok(Picked { files, skipped: 0 })
+    }
+
+    fn connect(&self, screen: Arc<Screen>, details: Option<Details>) -> Task {
+        let address = self.address.clone();
+        Box::pin(async move {
+            match details {
+                None => {
+                    let local = screen.listen("127.0.0.1:0".parse().unwrap()).await?;
+                    *address.lock().unwrap() = Some(local);
+                    Ok(())
+                }
+                Some(details) => {
+                    let to = address.lock().unwrap().ok_or("not listening")?;
+                    let socket = TcpStream::connect(to).await.map_err(|e| e.to_string())?;
+                    screen.connect(socket, &details.code).await
+                }
+            }
+        })
+    }
+
+    fn disconnect(&self, screen: Arc<Screen>) -> Task {
+        Box::pin(async move {
+            screen.disconnect().await;
+            Ok(())
+        })
+    }
+
+    fn open(&self, _folder: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+struct App {
+    window: WebviewWindow<MockRuntime>,
+    device: Arc<Loopback>,
+    // Keeps the app alive.
+    _app: tauri::App<MockRuntime>,
+}
+
+impl App {
+    fn new(dir: &Path, me: Side, address: Arc<Mutex<Option<SocketAddr>>>) -> Self {
+        let store = Arc::new(StdStore::new(dir.join("received")));
+        fs::create_dir_all(dir).unwrap();
+        let screen = Screen::new(Platform {
+            me,
+            identity: Store::open(dir.join("identity.json"), "x").unwrap(),
+            source: store.clone(),
+            sink: store,
+            folder: "received".into(),
+            settings: None,
+            can_open: false,
+            awake: Box::new(|_| {}),
+            redial: None,
+            note: Arc::new(|| None),
+        });
+        let device = Arc::new(Loopback {
+            pick: Mutex::default(),
+            address,
+        });
+        let app = mock_builder()
+            .invoke_handler(super::handler())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        app.manage(screen);
+        app.manage::<Arc<dyn Device>>(device.clone());
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        Self {
+            window,
+            device,
+            _app: app,
+        }
+    }
+
+    async fn call(&self, command: &str, args: Value) -> Result<Value, String> {
+        let window = self.window.clone();
+        let request = tauri::webview::InvokeRequest {
+            cmd: command.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: "tauri://localhost".parse().unwrap(),
+            body: tauri::ipc::InvokeBody::Json(args),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        };
+        tokio::task::spawn_blocking(move || {
+            tauri::test::get_ipc_response(&window, request)
+                .map(|body| body.deserialize::<Value>().unwrap())
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn until(&self, what: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..3_000 {
+            let view = self.call("bridge_view", json!({})).await.unwrap();
+            if what(&view) {
+                return view;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!(
+            "timed out: {}",
+            self.call("bridge_view", json!({})).await.unwrap()
+        );
+    }
+
+    async fn send_to(&self, other: &App, paths: &[PathBuf], files: usize) {
+        *self.device.pick.lock().unwrap() = paths.to_vec();
+        self.call("bridge_add", json!({ "folders": true }))
+            .await
+            .unwrap();
+        self.call("bridge_start", json!({})).await.unwrap();
+        for app in [self, other] {
+            let view = app.until(|v| v["run"] == "done").await;
+            assert_eq!(view["outcome"]["title"], format!("All {files} arrived"));
+        }
+        self.call("bridge_clear", json!({})).await.unwrap();
+        other.call("bridge_clear", json!({})).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folders_go_both_ways_through_the_commands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let address = Arc::default();
+    let laptop = App::new(&tmp.path().join("laptop"), Side::Pc, Arc::clone(&address));
+    let phone = App::new(&tmp.path().join("phone"), Side::Phone, address);
+
+    laptop.call("bridge_connect", json!({})).await.unwrap();
+    let view = laptop.call("bridge_view", json!({})).await.unwrap();
+    let code = view["pairing"]["code"].as_str().unwrap().to_owned();
+    phone
+        .call(
+            "bridge_connect",
+            json!({ "details": { "name": "n", "password": "p", "code": code } }),
+        )
+        .await
+        .unwrap();
+    laptop.until(|v| v["link"] == "on").await;
+
+    let source = tmp.path().join("source");
+    let files = ["Trip/a.jpg", "Trip/day 2/b.jpg", "Music/c.mp3"];
+    for (n, file) in files.iter().enumerate() {
+        let path = source.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![n as u8 + 1; (n + 1) << 20]).unwrap();
+    }
+    let folders = [source.join("Trip"), source.join("Music")];
+    for (from, to, into) in [
+        (&laptop, &phone, "phone/received"),
+        (&phone, &laptop, "laptop/received"),
+    ] {
+        from.send_to(to, &folders, 3).await;
+        for file in files {
+            assert_eq!(
+                fs::read(source.join(file)).unwrap(),
+                fs::read(tmp.path().join(into).join(file)).unwrap(),
+                "{into}/{file}"
+            );
+        }
+    }
+    phone.call("bridge_disconnect", json!({})).await.unwrap();
+    laptop.call("bridge_disconnect", json!({})).await.unwrap();
+}

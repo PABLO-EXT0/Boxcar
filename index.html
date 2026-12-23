@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Boxcar</title>
+  </head>
+  <body>
+    <div id="stage" aria-hidden="true"></div>
+    <nav id="bar" aria-label="App"></nav>
+    <section id="desk">
+      <div id="say"></div>
+      <ul id="cars" aria-label="Wagons"></ul>
+      <div id="lever">
+        <button type="button" id="stick" role="slider" aria-label="Lever: stop or go" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><i></i></button>
+        <span id="word"></span>
+      </div>
+    </section>
+    <div id="tag" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

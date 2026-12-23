@@ -1,0 +1,43 @@
+[package]
+name = "boxcar"
+description = "Send files between a computer and a phone over a direct Wi-Fi link."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "boxcar_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+boxcar-engine = { path = "../crates/engine" }
+boxcar-pairing = { path = "../crates/pairing" }
+boxcar-screen = { path = "../crates/screen" }
+base64 = "0.22"
+minisign-verify = "0.3"
+# Bundled certificate roots: the platform verifier needs extra setup on Android.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["net", "rt", "time"] }
+tauri-plugin-link = { path = "../crates/tauri-plugin-link" }
+tauri-plugin-files = { path = "../crates/tauri-plugin-files" }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+boxcar-hotspot = { path = "../crates/hotspot" }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2.14.1"
+
+# The command tests use Tauri's mock window. Linux only: on Windows a test
+# program that links Tauri's window parts does not start.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tempfile = "3"

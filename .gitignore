@@ -1,0 +1,23 @@
+node_modules/
+dist/
+target/
+# src-tauri/gen/android is committed; it has its own ignore rules.
+src-tauri/gen/schemas/
+*.AppImage
+*.deb
+*.exe
+*.msi
+*.apk
+*.aab
+*.sig
+.env
+.env.*
+.DS_Store
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.key
+*.pem
+*.p12
+*.log

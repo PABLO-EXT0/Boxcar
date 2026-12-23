@@ -1,0 +1,70 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Boxcar",
+  "version": "0.1.0",
+  "identifier": "com.boxcar.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Boxcar",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 360,
+        "minHeight": 560
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-src 'none'; form-action 'none'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1RjBCQzE0RjlDMkRCQUYKUldTdjI4TDVGTHp3TldVVzY5NjZKQzdSdk9FMERJUlFXZktpMmhvWmQ2MUtiVVo5djlkTkg2SjEK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://raw.githubusercontent.com/PABLO-EXT0/Boxcar/refs/heads/feed/latest.json"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "license": "GPL-3.0-only",
+    "icon": [
+      "icons/128x128@2x.png",
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "network-manager",
+          "dnsmasq-base",
+          "nftables",
+          "pkexec | policykit-1",
+          "util-linux",
+          "hostapd",
+          "iw",
+          "iproute2"
+        ]
+      }
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/firewall.nsh"
+      }
+    },
+    "android": {
+      "minSdkVersion": 29
+    }
+  }
+}

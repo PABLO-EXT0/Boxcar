@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri", "crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["PABLO-EXT0"]
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# The phone app is a debug build. Unoptimized encryption and checking (all in
+# dependencies) would make the measured speed meaningless.
+[profile.dev.package."*"]
+opt-level = 3
