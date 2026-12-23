@@ -15,9 +15,11 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.webkit.MimeTypeMap
 import android.view.WindowManager
 import androidx.activity.result.ActivityResult
+import androidx.core.content.FileProvider
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -28,6 +30,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
 import java.util.concurrent.Executors
 
 @InvokeArg
@@ -55,6 +58,11 @@ class UpdateArgs {
     var percent: Int = -1
 }
 
+@InvokeArg
+class InstallArgs {
+    lateinit var path: String
+}
+
 private const val APP_FOLDER = "Boxcar"
 
 @TauriPlugin(
@@ -75,6 +83,42 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
             } catch (e: Exception) {
                 invoke.reject(e.message ?: e.toString())
             }
+        }
+    }
+
+    // Updates
+
+    /** Hands a checked update to Android's installer, which asks the user. */
+    @Command
+    fun installApk(invoke: Invoke) {
+        try {
+            val file = File(invoke.parseArgs(InstallArgs::class.java).path).canonicalFile
+            require(file.path.startsWith(activity.cacheDir.canonicalPath + File.separator)) {
+                "Not an update file"
+            }
+            val result = JSObject()
+            if (!activity.packageManager.canRequestPackageInstalls()) {
+                activity.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${activity.packageName}")
+                    )
+                )
+                result.put("started", false)
+            } else {
+                val uri = FileProvider.getUriForFile(
+                    activity, "${activity.packageName}.fileprovider", file
+                )
+                activity.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                )
+                result.put("started", true)
+            }
+            invoke.resolve(result)
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: e.toString())
         }
     }
 

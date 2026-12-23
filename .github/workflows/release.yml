@@ -1,0 +1,330 @@
+name: Boxcar release
+
+# The firm rule: nothing reaches the update feed until the owner approves
+# "Review deployments". Only the `publish` job (environment `release`) sees the
+# signing secrets and the deploy key, the one thing that may write the `feed`
+# branch the app reads. See docs/RELEASE.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to the update feed (main only, waits for approval)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 10
+          persist-credentials: false
+
+      - name: Compute version and notes
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          FIRST=$(jq -er .version src-tauri/tauri.conf.json)
+          FEED=$(.github/scripts/feed-version.sh)
+          REFS=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/boxcar-v" --jq '.[].ref')
+          # shellcheck disable=SC2086
+          VERSION=$(node .github/scripts/next-version.mjs "$FIRST" "$FEED" $REFS)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Version ${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+          git log -n 10 --pretty=format:"- %s (%h)" > "$RUNNER_TEMP/release-notes.txt"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/release-notes.txt
+          if-no-files-found: error
+
+  build-linux:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Tauri Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            pkg-config \
+            libgtk-3-dev \
+            libxdo-dev \
+            libfuse2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - name: Build unsigned AppImage and deb
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          set -euo pipefail
+          npm ci
+          npm test
+          npm run build
+          cargo test --workspace --locked
+          npx tauri build --ci --bundles appimage,deb \
+            --config "{\"version\":\"$RELEASE_VERSION\"}"
+          mkdir dist-artifacts
+          cp target/release/bundle/appimage/*.AppImage target/release/bundle/deb/*.deb dist-artifacts/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-artifacts
+          path: dist-artifacts/*
+          if-no-files-found: error
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+
+      - name: Build unsigned NSIS installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npx tauri build --ci --bundles nsis --config "{\"version\":\"$RELEASE_VERSION\"}"
+          mkdir dist-artifacts
+          cp target/release/bundle/nsis/*-setup.exe dist-artifacts/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-artifacts
+          path: dist-artifacts/*
+          if-no-files-found: error
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android NDK & SDK components
+        run: |
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "ndk;27.2.12479018" "platforms;android-36" "platforms;android-37.0" "build-tools;36.0.0"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android
+
+      - name: Build unsigned release APK (aarch64)
+        run: |
+          set -euo pipefail
+          npm ci
+          npx tauri android build --ci --apk --target aarch64 \
+            --config "{\"version\":\"$RELEASE_VERSION\"}"
+          APK=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-release*.apk' | head -n 1)
+          test -n "$APK" || { echo "Missing built release APK" >&2; exit 1; }
+          mkdir dist-artifacts
+          cp "$APK" "dist-artifacts/Boxcar-${RELEASE_VERSION}-android-arm64.apk"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-artifacts
+          path: dist-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build-linux, build-windows, build-android]
+    if: ${{ inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'PABLO-EXT0/Boxcar' }}
+    runs-on: ubuntu-latest
+    # Waits here for the required reviewer, before any secret reaches the runner.
+    environment: release
+    concurrency:
+      group: boxcar-feed
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      # GitHub creates a missing environment with no protection, so check.
+      - name: Refuse to run without a protected environment and feed branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_FEED_KEY: ${{ secrets.FEED_DEPLOY_KEY != '' }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/environments/release" > "$RUNNER_TEMP/environment.json"
+          jq -e '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length > 0' \
+            "$RUNNER_TEMP/environment.json" > /dev/null || {
+            echo "::error::The 'release' environment has no required reviewer (docs/RELEASE.md)."
+            exit 1
+          }
+          jq -e '.can_admins_bypass == false' "$RUNNER_TEMP/environment.json" > /dev/null || {
+            echo "::error::Admins can bypass the 'release' environment. Turn that off (docs/RELEASE.md)."
+            exit 1
+          }
+          gh api "repos/${GITHUB_REPOSITORY}/environments/release/deployment-branch-policies" \
+            > "$RUNNER_TEMP/branches.json"
+          {
+            jq -e '.deployment_branch_policy
+                | .custom_branch_policies == true and .protected_branches == false' \
+              "$RUNNER_TEMP/environment.json" &&
+              jq -e '[.branch_policies[] | {name, type}] == [{name: "main", type: "branch"}]' \
+                "$RUNNER_TEMP/branches.json"
+          } > /dev/null || {
+            echo "::error::The 'release' environment must allow deployments from the main branch only (docs/RELEASE.md)."
+            exit 1
+          }
+          test "$HAS_FEED_KEY" = true || {
+            echo "::error::The 'release' environment has no FEED_DEPLOY_KEY secret (docs/RELEASE.md)."
+            exit 1
+          }
+          # Lists only the rules of rulesets that are being enforced.
+          gh api "repos/${GITHUB_REPOSITORY}/rules/branches/feed?per_page=100" > "$RUNNER_TEMP/rules.json"
+          jq -e '[.[].type] as $active
+              | ["creation", "update", "deletion"] | all(. as $rule | $active | index($rule))' \
+            "$RUNNER_TEMP/rules.json" > /dev/null || {
+            echo "::error::The 'feed' branch is not protected against creation, update and deletion (docs/RELEASE.md)."
+            exit 1
+          }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # An old commit must not be released, say from a run left waiting.
+      - name: Refuse unless this commit is the head of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/check-main-head.sh
+
+      - name: Refuse to replace the feed with the same or an older version
+        run: |
+          set -euo pipefail
+          CURRENT=$(.github/scripts/feed-version.sh)
+          if [ -n "$CURRENT" ]; then
+            NEWEST=$(printf '%s\n%s\n' "$CURRENT" "$RELEASE_VERSION" | sort -V | tail -n 1)
+            if [ "$CURRENT" = "$RELEASE_VERSION" ] || [ "$NEWEST" != "$RELEASE_VERSION" ]; then
+              echo "::error::The feed already serves $CURRENT. Start a new run."
+              exit 1
+            fi
+          fi
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: release-assets
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # No install scripts run here; only the locked Tauri signer is used.
+      - name: Install the signing tools
+        run: |
+          npm ci --ignore-scripts
+          SDKMANAGER=$(find "${ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "build-tools;36.0.0"
+
+      - name: Sign the packages
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          .github/scripts/collect-release.sh release-assets final-release
+          .github/scripts/sign-release.sh final-release
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG="boxcar-v${RELEASE_VERSION}"
+          NOTES=$(cat release-assets/release-notes/release-notes.txt)
+          export NOTES
+          node .github/scripts/make-feed.mjs final-release "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+
+          .github/scripts/check-main-head.sh
+          gh release create "$TAG" final-release/* \
+            --repo "$REPO" \
+            --target "$GITHUB_SHA" \
+            --title "Boxcar ${RELEASE_VERSION}" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            --latest
+
+      - name: Publish the update feed
+        env:
+          FEED_DEPLOY_KEY: ${{ secrets.FEED_DEPLOY_KEY }}
+        run: .github/scripts/push-feed.sh "$RUNNER_TEMP/latest.json"
+
+      - name: Check that the feed serves this release
+        run: |
+          set -euo pipefail
+          SERVED=$(.github/scripts/feed-version.sh)
+          if [ "$SERVED" != "$RELEASE_VERSION" ]; then
+            echo "The feed branch has '$SERVED', not $RELEASE_VERSION" >&2
+            exit 1
+          fi
+          echo "The feed serves $RELEASE_VERSION (the app may see it about 5 minutes late)"

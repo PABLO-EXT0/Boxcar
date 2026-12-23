@@ -1,16 +1,49 @@
 # Releasing
 
-**Boxcar cannot release anything yet.** There is no release workflow, the app has
-no updater and there is no update feed. The only builds are the test downloads
-from **Boxcar CI**, which signs with no release key and publishes nothing.
+## The first release, and every one after
 
-This page describes the GitHub settings to put in place first, so that when the
-release workflow is written, nothing can reach the update feed until the owner
-approves it under **Review deployments**. None of it happens by itself.
+1. Everything to be released is merged into `main`, and **Boxcar CI** is green
+   there. The release workflow only shows up in Actions once it is on `main`.
+2. **Actions, Boxcar release, Run workflow**, branch `main`, tick **Publish to
+   the update feed**. Ordinary pushes and tags never start it.
+3. Wait for the three builds. The `publish` job then stops at **Review
+   deployments**. Read what is being released (below), then approve or reject.
+
+Approving signs the packages, creates the release `boxcar-v<version>` and then
+commits `latest.json` to the `feed` branch, which is the update feed (the first
+release creates the branch). The app reads
+`https://raw.githubusercontent.com/PABLO-EXT0/Boxcar/refs/heads/feed/latest.json`,
+which GitHub caches for about 5 minutes. The first release takes the version in
+`src-tauri/tauri.conf.json`; later ones add one to the last patch number. To
+start a new minor or major version, raise the number in `tauri.conf.json`.
+
+Without the tick, the run only builds unsigned packages.
+
+### Before you approve
+
+- **Check the commit.** Whoever can write to `main` can change the workflow, and
+  the approved job runs what the commit says, with the signing secrets. Read what
+  changed since the last release, `.github/` above all.
+- The job refuses to publish if `main` has moved on since the run started, or if
+  the environment or the `feed` ruleset is not set up as below.
+- **Keep a copy of the signing key and the Android keystore** somewhere safe.
+  Without them installed copies cannot be updated.
+
+## Updates in the app
+
+- The app looks for an update at start (can be switched off) or when asked. That
+  check is its only unasked use of the internet. Nothing installs until
+  **Install** is pressed, and only a newer version.
+- No update traffic while the Boxcar link is up: check and download stop.
+- **Windows and the Linux AppImage** install through the Tauri updater.
+  **Android** downloads the APK, checks its hash and signature against the key
+  built into the app, and hands it to Android's installer. The first time,
+  Android asks to allow installs from Boxcar.
+- **A `.deb` install** is told to download the new package by hand.
 
 ## GitHub settings
 
-The plan: the update feed is a file on a branch called `feed`. A ruleset lets
+The update feed is a file on a branch called `feed`. A ruleset lets
 only a deploy key write that branch, and the deploy key is stored only as a
 secret of the `release` environment, which waits for approval.
 
@@ -25,9 +58,12 @@ secret of the `release` environment, which waits for approval.
 - **Deployment branches and tags:** "Selected branches and tags", with one
   branch rule named `main`.
 
-Every secret a release needs goes into this environment, **never** into the
-repository's own secrets. The signing secrets are added when the release
-workflow is written.
+The environment (**never** the repository) holds these secrets:
+`TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD`, `FEED_DEPLOY_KEY`. The updater key must match
+`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; the release stops if it
+does not.
 
 ### 2. The `feed` branch, once
 
@@ -110,5 +146,6 @@ through **Review deployments**.
 - **Downloads.** The approval guards the `feed` branch and the environment's
   secrets. It does not stop someone with write access replacing files on the
   releases page, or publishing a release of their own.
-- **Installed copies.** Nothing in the app reads a feed yet. The feed protects
-  nobody until an updater reads it and checks each download's signature.
+- **Installed copies** check the signature and the signed version of what they
+  download, so a swapped file is refused. Anything downloaded by hand (every
+  first install, and the `.deb`) is not checked for you.

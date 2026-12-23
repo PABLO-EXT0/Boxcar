@@ -14,6 +14,7 @@ mod computer;
 #[cfg(mobile)]
 mod phone;
 mod setup;
+mod update;
 
 #[cfg(desktop)]
 use computer as device;
@@ -34,6 +35,7 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(boxcar_hotspot::Hotspot)
         // Files and folders dropped on the window go on the train. The paths
         // come from the system, not from the page.
@@ -45,8 +47,14 @@ pub fn run() {
 
     // The transfer's commands are in `bridge`; these are about the app itself.
     let transfer = bridge::handler();
-    let app: fn(tauri::ipc::Invoke) -> bool =
-        tauri::generate_handler![setup::setup_check, setup::setup_run];
+    let app: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+        setup::setup_check,
+        setup::setup_run,
+        update::update_check,
+        update::update_install,
+        update::update_settings_get,
+        update::update_settings_set
+    ];
 
     builder
         .setup(|app| {
@@ -54,6 +62,7 @@ pub fn run() {
             app.manage(Screen::new(platform));
             let device: Arc<dyn bridge::Device> = Arc::new(device);
             app.manage(device);
+            app.manage(update::Offered::default());
             Ok(())
         })
         .invoke_handler(move |invoke| {

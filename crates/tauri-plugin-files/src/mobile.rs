@@ -40,6 +40,11 @@ struct Opened {
 }
 
 #[derive(Deserialize)]
+struct Install {
+    started: bool,
+}
+
+#[derive(Deserialize)]
 struct Space {
     bytes: u64,
 }
@@ -62,6 +67,15 @@ impl<R: Runtime> Files<R> {
 
     fn run(&self, command: &str, args: Value) -> Result<()> {
         self.call::<Value>(command, args).map(drop)
+    }
+
+    /// Hands an APK in the app's cache to Android's installer. `false` means
+    /// Android first needs the user to allow installs from Boxcar; its
+    /// settings page has been opened.
+    pub fn install_apk(&self, path: &std::path::Path) -> Result<bool> {
+        Ok(self
+            .call::<Install>("installApk", json!({ "path": path }))?
+            .started)
     }
 
     /// Opens the system picker and waits for the user.

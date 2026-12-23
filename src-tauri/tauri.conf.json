@@ -24,6 +24,15 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-src 'none'; form-action 'none'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1RjBCQzE0RjlDMkRCQUYKUldTdjI4TDVGTHp3TldVVzY5NjZKQzdSdk9FMERJUlFXZktpMmhvWmQ2MUtiVVo5djlkTkg2SjEK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://raw.githubusercontent.com/PABLO-EXT0/Boxcar/refs/heads/feed/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",
