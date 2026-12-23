@@ -59,6 +59,9 @@ pub(crate) fn hash_prefix<R: Read + Seek + ?Sized>(
 
 impl Sending {
     pub fn offer(ctx: &Ctx, job: Job) -> Self {
+        // Watch before the other side can see the offer, or a stop made while
+        // the offer is going out would never be noticed.
+        let changes = job.watch();
         let manifest = job.manifest();
         ctx.msg(Msg::Offer {
             transfer: job.id().to_owned(),
@@ -96,7 +99,6 @@ impl Sending {
             ctx.msg(Msg::Skip(chunk.to_vec()));
         }
         ctx.msg(Msg::OfferEnd);
-        let changes = job.watch();
         Self {
             job,
             changes,

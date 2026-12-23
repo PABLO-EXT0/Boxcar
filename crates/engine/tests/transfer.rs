@@ -347,9 +347,10 @@ async fn stop_while_disconnected_cleans_up_on_reconnect() {
     let d = dirs();
     write(&d.src, "T/big.bin", &content(1, 2_000_000));
     let job = Job::from_paths(&[d.src.join("T")]).unwrap();
-    let (mut send, recv) = pair(&d.a, &d.b, Fault::Cut(800_000), config());
+    let (mut send, mut recv) = pair(&d.a, &d.b, Fault::Cut(800_000), config());
     send.handle.send(job.clone());
     send.until(is_end).await;
+    recv.until(is_end).await;
     recv.handle.close().await;
     assert_eq!(parts(&d.dst), 1);
     job.stop();

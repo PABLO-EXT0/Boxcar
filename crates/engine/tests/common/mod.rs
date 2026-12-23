@@ -212,7 +212,11 @@ pub async fn send_through<A: Source + Sink, B: Source + Sink>(
                 run.summary = summary.clone();
                 recv.finished().await;
             }
-            Some(Event::Disconnected(_)) => {}
+            // Let it take in what did arrive. Closing at once would throw that
+            // away, and a slow disk would then make no progress at all.
+            Some(Event::Disconnected(_)) => {
+                recv.until(is_end).await;
+            }
             other => panic!("{other:?}"),
         }
         // The old receiver must let go of its files before the next try.
