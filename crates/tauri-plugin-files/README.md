@@ -88,7 +88,8 @@ On computers these do nothing.
 - Targeting SDK 37, sockets on the local network also need the runtime
   permission `ACCESS_LOCAL_NETWORK`
   ([docs](https://developer.android.com/privacy-and-security/local-network-permission)).
-  **This crate does not ask for it**; whatever opens the connection must.
+  **This crate does not ask for it**; whatever opens the connection must. Tauri
+  declares it in debug builds only, so release builds need it declared too.
 - The system picker does not allow choosing the whole `Download` folder or the
   top of storage (Android 11+).
 
