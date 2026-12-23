@@ -4,10 +4,8 @@ name: Boxcar CI
 on:
   pull_request:
     branches: [main]
-    paths-ignore: ["**.md"]
   push:
     branches: [main, "claude/**"]
-    paths-ignore: ["**.md"]
   workflow_dispatch:
 
 permissions:
