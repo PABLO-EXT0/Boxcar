@@ -263,7 +263,8 @@ async fn install(app: &AppHandle, offer: &Offer) -> Result<String, String> {
     use tauri_plugin_updater::UpdaterExt;
 
     // A .deb or a hand-made build cannot be replaced from inside.
-    if cfg!(target_os = "linux") && app.env().appimage.is_none() {
+    #[cfg(target_os = "linux")]
+    if app.env().appimage.is_none() {
         return Err(format!(
             "This copy does not update itself. Download the new .deb from {RELEASES} and install it."
         ));
