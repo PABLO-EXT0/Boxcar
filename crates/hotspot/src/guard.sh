@@ -4,7 +4,7 @@
 # of the pipe closes and this takes everything down.
 #
 # Commands on stdin: "start" followed by three lines (interface, network name,
-# passphrase), or "stop". Answers on stdout: "ready <ip>", "stopped",
+# passphrase), or "stop". Answers on stdout: "ready <ip> <5|2.4>", "stopped",
 # "fail <reason>"; and "lost", unasked, if the network goes down by itself. Nothing from stdin is ever run as code, and the passphrase is
 # never an argument of a program.
 export LC_ALL=C
@@ -101,21 +101,40 @@ watch() {
     done
 }
 
-# $1 ssid, $2 passphrase, $3 band
+# 5 GHz is much faster than 2.4 GHz, but not every card or country allows
+# hosting there. Channels 36 and 149 need no radar checks; 80 MHz is tried
+# first. Sets BAND to what came up.
+start_radio() {
+    if [ "$(nmcli -g WIFI-PROPERTIES.5GHZ device show "$IFACE" 2>/dev/null)" != no ]; then
+        BAND=5
+        for channel in 36 149; do
+            bring_up "$1" "$2" a "$channel" 80 15 && return
+            bring_up "$1" "$2" a "$channel" "" 15 && return
+        done
+    fi
+    BAND=2.4
+    bring_up "$1" "$2" bg "" "" 30
+}
+
+# $1 ssid, $2 passphrase, $3 band, $4 channel or empty, $5 width or empty,
+# $6 seconds to wait
 bring_up() {
     nmcli connection delete id "$NAME" >/dev/null 2>&1
-    channel=
-    [ "$3" = a ] && channel="802-11-wireless.channel 36"
-    # $channel is one of two fixed strings, split on purpose.
+    radio="802-11-wireless.band $3"
+    [ -n "$4" ] && radio="$radio 802-11-wireless.channel $4"
+    # NetworkManager 1.50 and later; an older one refuses the whole profile.
+    [ -n "$5" ] && radio="$radio 802-11-wireless.channel-width $5"
+    # $radio is made of fixed strings only, split on purpose. Power saving
+    # (2 is off) slows transfers on some cards.
     nmcli connection add save no type wifi ifname "$IFACE" con-name "$NAME" \
         autoconnect no ssid "$1" \
-        802-11-wireless.mode ap 802-11-wireless.band "$3" $channel \
+        802-11-wireless.mode ap $radio 802-11-wireless.powersave 2 \
         ipv4.method shared ipv6.method disabled \
         wifi-sec.key-mgmt wpa-psk wifi-sec.proto rsn \
         wifi-sec.pairwise ccmp wifi-sec.group ccmp \
         wifi-sec.psk-flags 2 >/dev/null 2>&1 || return 1
     printf '802-11-wireless-security.psk:%s\n' "$2" |
-        nmcli --wait 30 connection up id "$NAME" passwd-file /dev/stdin >/dev/null 2>&1
+        nmcli --wait "$6" connection up id "$NAME" passwd-file /dev/stdin >/dev/null 2>&1
 }
 
 open_network() {
@@ -128,8 +147,7 @@ open_network() {
         say "fail firewall"
         return
     fi
-    # 5 GHz is much faster; not every card can host there.
-    if ! bring_up "$1" "$2" a && ! bring_up "$1" "$2" bg; then
+    if ! start_radio "$1" "$2"; then
         close_network
         say "fail start"
         return
@@ -143,7 +161,7 @@ open_network() {
         close_network
         say "fail address"
     else
-        say "ready $address"
+        say "ready $address $BAND"
         # Keeps stdout, to say "lost".
         watch </dev/null 2>/dev/null 9>&- &
         WATCH=$!

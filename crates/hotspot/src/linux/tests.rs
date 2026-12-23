@@ -4,6 +4,7 @@ use std::{
 };
 
 use super::*;
+use crate::Band;
 
 #[derive(Default)]
 struct Log {
@@ -92,12 +93,13 @@ fn line(text: &str) -> Reply {
 #[test]
 fn starts_stops_and_asks_for_the_password_only_once() {
     let (mut hotspot, log) = hotspot(&[
-        line("ready 10.42.0.1"),
+        line("ready 10.42.0.1 5"),
         line("stopped"),
         line("ready 10.42.0.1"),
     ]);
     let network = hotspot.start().unwrap();
     assert_eq!(network.address, Ipv4Addr::new(10, 42, 0, 1));
+    assert_eq!(network.band, Some(Band::Ghz5));
     assert_eq!(
         log.lock().unwrap().sent[0],
         format!(
@@ -229,6 +231,8 @@ mod guard {
     const NMCLI: &str = r#"#!/bin/sh
 echo "nmcli $*" >>"$FAKE/calls"
 case "$*" in
+*"connection add"*"band a"*) [ -e "$FAKE/no-5ghz" ] && exit 2 ;;
+*"connection add"*channel-width*) [ -e "$FAKE/no-width" ] && exit 2 ;;
 *"connection show --active"*) [ -e "$FAKE/nm-down" ] && exit 8; [ -e "$FAKE/active" ] && echo boxcar-hotspot ;;
 *"connection up"*) cat >"$FAKE/secret"; [ -e "$FAKE/fail-up" ] && exit 4; : >"$FAKE/active" ;;
 *"connection down"*) [ -e "$FAKE/stuck" ] || rm -f "$FAKE/active" ;;
@@ -309,7 +313,7 @@ esac
     #[test]
     fn blocks_first_then_starts_and_removes_in_reverse() {
         let mut rig = Rig::new("order", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         let calls = rig.calls();
         assert!(position(&calls, "nft -f") < position(&calls, "connection up"));
         assert!(!calls.contains("secretpassphrase"));
@@ -325,7 +329,7 @@ esac
     #[test]
     fn takes_everything_down_when_the_app_dies() {
         let mut rig = Rig::new("crash", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         let Rig { dir, helper } = rig;
         drop(helper); // closes both pipes, as a crash would
         wait_until(|| !dir.join("active").exists() && !dir.join("rules").exists());
@@ -347,9 +351,27 @@ esac
     }
 
     #[test]
+    fn uses_5_ghz_and_falls_back_to_2_4() {
+        let mut wide = Rig::new("wide", &[]);
+        assert_eq!(wide.start(), line("ready 10.42.0.1 5"));
+        assert!(wide
+            .calls()
+            .contains("channel 36 802-11-wireless.channel-width 80"));
+
+        // An older NetworkManager does not know the width.
+        let mut old = Rig::new("old", &["no-width"]);
+        assert_eq!(old.start(), line("ready 10.42.0.1 5"));
+
+        let mut slow = Rig::new("slow", &["no-5ghz"]);
+        assert_eq!(slow.start(), line("ready 10.42.0.1 2.4"));
+        assert!(slow.calls().contains("channel 149"));
+        assert!(slow.calls().contains("band bg"));
+    }
+
+    #[test]
     fn keeps_blocking_if_the_network_will_not_stop() {
         let mut rig = Rig::new("stuck", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         fs::write(rig.dir.join("stuck"), "").unwrap();
         assert_eq!(rig.ask("stop\n"), line("fail stop"));
         assert!(rig.has("rules"));
@@ -361,7 +383,7 @@ esac
     #[test]
     fn takes_the_network_down_if_the_rules_vanish() {
         let mut rig = Rig::new("flush", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         fs::remove_file(rig.dir.join("rules")).unwrap();
         assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
         assert!(!rig.has("active"));
@@ -370,21 +392,21 @@ esac
     #[test]
     fn closes_and_reports_when_the_access_point_goes_down() {
         let mut rig = Rig::new("down", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         // What suspend, Wi-Fi off or choosing another network leave behind.
         fs::remove_file(rig.dir.join("active")).unwrap();
         assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
         assert!(!rig.has("rules"));
         assert!(rig.calls().contains("connection delete"));
         // The same helper starts it again.
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         assert!(rig.has("rules"));
     }
 
     #[test]
     fn reports_but_keeps_blocking_while_networkmanager_is_silent() {
         let mut rig = Rig::new("silent", &[]);
-        assert_eq!(rig.start(), line("ready 10.42.0.1"));
+        assert_eq!(rig.start(), line("ready 10.42.0.1 5"));
         fs::write(rig.dir.join("nm-down"), "").unwrap();
         assert_eq!(rig.helper.receive(Duration::from_secs(20)), line("lost"));
         assert!(rig.has("rules"));
@@ -395,7 +417,7 @@ esac
     #[test]
     fn only_one_at_a_time_and_bad_names_are_refused() {
         let mut first = Rig::new("lock", &[]);
-        assert_eq!(first.start(), line("ready 10.42.0.1"));
+        assert_eq!(first.start(), line("ready 10.42.0.1 5"));
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", GUARD])

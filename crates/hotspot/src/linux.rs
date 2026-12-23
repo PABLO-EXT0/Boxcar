@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{new_credentials, Error, Network};
+use crate::{new_credentials, Band, Error, Network};
 
 const GUARD: &str = include_str!("guard.sh");
 /// Long, because the person may be typing their password.
@@ -71,17 +71,25 @@ impl<S: System> Linux<S> {
         let _ = helper.send(&command);
         let error = match answer(helper.as_mut(), START_TIMEOUT) {
             Reply::Line(line) => match line.strip_prefix("ready ") {
-                Some(address) => match address.parse::<Ipv4Addr>() {
-                    Ok(address) => {
-                        let network = Network {
-                            credentials,
-                            address,
-                        };
-                        self.running = Some(network.clone());
-                        return Ok(network);
+                Some(ready) => {
+                    let (address, band) = ready.split_once(' ').unwrap_or((ready, ""));
+                    match address.parse::<Ipv4Addr>() {
+                        Ok(address) => {
+                            let network = Network {
+                                credentials,
+                                address,
+                                band: match band {
+                                    "5" => Some(Band::Ghz5),
+                                    "2.4" => Some(Band::Ghz2),
+                                    _ => None,
+                                },
+                            };
+                            self.running = Some(network.clone());
+                            return Ok(network);
+                        }
+                        Err(_) => Error::NoAddress,
                     }
-                    Err(_) => Error::NoAddress,
-                },
+                }
                 None => {
                     return Err(match line.as_str() {
                         "fail firewall" => Error::CannotBlockInternet,

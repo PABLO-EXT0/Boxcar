@@ -33,6 +33,16 @@ pub struct Network {
     pub credentials: Credentials,
     /// This computer's address on the network; the phone connects to it.
     pub address: Ipv4Addr,
+    /// The radio band in use, or `None` if the system does not say (Windows
+    /// picks it and has no way to ask or choose).
+    pub band: Option<Band>,
+}
+
+/// A Wi-Fi radio band.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Band {
+    Ghz2,
+    Ghz5,
 }
 
 /// Why the network could not be started or stopped. The messages are written to
@@ -159,6 +169,7 @@ mod tests {
         let network = Network {
             credentials: new_credentials().unwrap(),
             address: Ipv4Addr::new(10, 42, 0, 1),
+            band: None,
         };
         assert!(!format!("{network:?}").contains(&network.credentials.passphrase));
     }

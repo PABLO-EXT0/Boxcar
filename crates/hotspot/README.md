@@ -22,7 +22,7 @@ boxcar_hotspot::Hotspot.stop()?;
 
 ## Linux
 
-NetworkManager hotspot with `ipv4.method shared` (which gives the phone its address by DHCP) and IPv6 off. 5 GHz is tried first, then 2.4 GHz. The profile is never saved to disk.
+NetworkManager hotspot with `ipv4.method shared` (which gives the phone its address by DHCP) and IPv6 off. 5 GHz is tried first (channels 36 and 149, 80 MHz where NetworkManager 1.50 or later allows it), then 2.4 GHz; `Network::band` says which came up. Power saving is turned off for the network. A card or country setting that forbids hosting on 5 GHz (common with Intel cards) ends up on 2.4 GHz. The profile is never saved to disk.
 
 Checks that need no rights run first. Then `src/guard.sh` is run as root through `pkexec`. It stays until the app exits, so the password is asked once per app run. It:
 
@@ -37,7 +37,7 @@ Needs: NetworkManager, `dnsmasq` (the program only, not its service), `nft`, `pk
 
 ## Windows
 
-A Wi-Fi Direct autonomous group owner with legacy settings, as in Microsoft's [wifi-direct-legacy sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/wifi-direct-legacy), which states that these APIs do not support cross-connectivity: devices on the network get no internet. No administrator prompt. Windows ends the network with the process.
+A Wi-Fi Direct autonomous group owner with legacy settings, as in Microsoft's [wifi-direct-legacy sample](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/wifi-direct-legacy), which states that these APIs do not support cross-connectivity: devices on the network get no internet. These APIs give no way to choose or read the band: Windows and the driver pick it ([Microsoft Q&A, staff answer](https://learn.microsoft.com/en-gb/answers/questions/2131866/how-does-wifidirectadvertisementpublisher-decide-w)). No administrator prompt. Windows ends the network with the process.
 
 **How the phone gets an address.** Microsoft's sample and API pages do not say. A [third-party project tested on real hardware](https://github.com/ConorTttttt/holochain-wifi-direct-demo) found that Windows is `192.168.137.1/24` and serves DHCP itself (the client got `192.168.137.24`). This crate waits for `192.168.137.1` to appear and returns `NoAddress` if it does not. It refuses (`SharingIsOn`) if that address exists beforehand, which means Mobile hotspot or connection sharing is on.
 
