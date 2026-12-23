@@ -153,7 +153,9 @@ impl<S: System> Linux<S> {
         if !self.system.has("nmcli") {
             return Err(Error::NoNetworkManager);
         }
-        for tool in ["nft", "pkexec", "flock"] {
+        // NetworkManager runs dnsmasq to give the phone its address; on Arch
+        // it is only an optional dependency.
+        for tool in ["nft", "pkexec", "flock", "dnsmasq"] {
             if !self.system.has(tool) {
                 return Err(Error::MissingTool(tool));
             }

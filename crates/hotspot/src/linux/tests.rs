@@ -196,10 +196,14 @@ fn a_stop_that_fails_is_reported_and_closes_the_helper() {
 #[test]
 fn problems_are_found_before_any_password_prompt() {
     type Break = fn(&mut Fake);
-    let cases: [(Break, Error); 8] = [
+    let cases: [(Break, Error); 9] = [
         (|f| f.missing = Some("nmcli"), Error::NoNetworkManager),
         (|f| f.missing = Some("nft"), Error::MissingTool("nft")),
         (|f| f.missing = Some("pkexec"), Error::MissingTool("pkexec")),
+        (
+            |f| f.missing = Some("dnsmasq"),
+            Error::MissingTool("dnsmasq"),
+        ),
         (|f| f.devices = None, Error::NoNetworkManager),
         (|f| f.devices = Some("eth0:ethernet\n"), Error::NoWifi),
         (|f| f.devices = Some("w;rm -rf:wifi\n"), Error::NoWifi),

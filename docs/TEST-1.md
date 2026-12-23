@@ -23,10 +23,37 @@ Downloads disappear after 7 days. If they are gone, press **Re-run all jobs** on
 **Linux (Ubuntu, Debian, Mint).** In a terminal, in the unzipped `deb` folder:
 
 ```sh
-sudo apt install ./*.deb network-manager nftables pkexec
+sudo apt install ./*.deb
 ```
 
-(If it says there is no package `pkexec`, use `policykit-1` in its place.) On other Linux systems use the `.AppImage` in the `appimage` folder: make it executable and run it. It needs the same three things.
+This also installs what Boxcar needs (NetworkManager, dnsmasq, nftables, pkexec).
+
+**Linux (Arch, CachyOS and other Arch-based).** Use the AppImage. Install what it needs:
+
+```sh
+sudo pacman -S --needed networkmanager dnsmasq nftables polkit util-linux fuse3
+```
+
+If pacman cannot download a package, update the system with `sudo pacman -Syu` and run the line again. Do not turn on the `dnsmasq` service; NetworkManager starts its own copy. `fuse2` is not needed.
+
+Then check that NetworkManager is the one running your network (it must say `connected` or `disconnected`, not an error):
+
+```sh
+nmcli general status
+```
+
+Then, in the unzipped `appimage` folder:
+
+```sh
+chmod +x Boxcar_*.AppImage
+./Boxcar_*.AppImage
+```
+
+- Starting the network asks for your password. KDE and GNOME show that window by themselves. On a bare window manager you need a polkit agent running (for example `hyprpolkitagent`, `polkit-gnome` or `polkit-kde-agent`).
+- If the window stays blank or closes at once, try `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./Boxcar_*.AppImage`.
+- If Boxcar says a program is needed and is not installed, install the package with that name (`nft` is in `nftables`, `pkexec` in `polkit`, `flock` in `util-linux`).
+
+**Before connecting, check the firewall.** CachyOS often has `ufw` turned on, and it stops the phone joining. Look with `sudo ufw status`. If it says `active`, run the two `allow` lines under "If the phone joins but cannot connect" below before you start.
 
 ## 3. Before you start
 
@@ -44,7 +71,9 @@ On Linux the laptop's Wi-Fi is taken over by Boxcar while the test runs, so the 
 4. Press **Connect to the computer**. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
 5. Both screens should say **Connected**.
 
-The code lasts 2 minutes and a new one appears by itself. Turn off any VPN on the phone for this test.
+The code lasts 2 minutes and a new one appears by itself.
+
+**Turn off every VPN or proxy app on the phone first** (disconnect it inside the app, and check the key or VPN icon is gone from the top of the screen). If Android's **Always-on VPN** or **Block connections without VPN** is on (Settings, search "VPN"), turn that off for the test too. Otherwise the phone may send Boxcar's connection into the VPN instead of to the laptop.
 
 ## 5. Send the file
 
@@ -53,6 +82,8 @@ The code lasts 2 minutes and a new one appears by itself. Turn off any VPN on th
 3. Then send a file the other way.
 
 The file arrives in **Downloads/Boxcar** (laptop) or **Download/Boxcar** (phone). The phone needs free space of twice the file's size.
+
+If the laptop sleeps, its Wi-Fi is switched off or you choose another network, Boxcar should say the network went down. Start it again and type the new name and password on the phone.
 
 Optional, to try carrying on after a drop: during a transfer, turn the phone's Wi-Fi off and on again. When the phone says it is not connected, **clear the code box** and press **Connect to the computer**. It should continue, not start over.
 
@@ -66,7 +97,7 @@ The app itself does not measure internet use, so it says nothing about it.
 
 ## 7. What to report back
 
-- Laptop model and system (for example "Windows 11" or "Ubuntu 24.04"), and phone model and Android version.
+- Laptop model and system (for example "Windows 11", "Ubuntu 24.04" or "CachyOS"), and phone model and Android version.
 - Did the network start? Did the phone join? If not, the exact words of the message (a photo of the screen is fine).
 - File size, time taken and speed, for each direction.
 - Did both say **Check passed**? Does the file open?

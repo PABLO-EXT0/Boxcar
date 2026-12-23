@@ -35,6 +35,17 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "linux": {
+      "deb": {
+        "depends": [
+          "network-manager",
+          "dnsmasq-base",
+          "nftables",
+          "pkexec | policykit-1",
+          "util-linux"
+        ]
+      }
+    },
     "android": {
       "minSdkVersion": 29
     }

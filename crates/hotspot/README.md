@@ -33,7 +33,7 @@ Checks that need no rights run first. Then `src/guard.sh` is run as root through
 
 If the helper itself is killed, the rules stay in place (internet stays blocked) and the next `start` cleans up.
 
-Needs: NetworkManager, `nft`, `pkexec` with a polkit agent, `flock`. Packages should depend on them.
+Needs: NetworkManager, `dnsmasq` (the program only, not its service), `nft`, `pkexec` with a polkit agent, `flock`. A missing program is named before any password prompt. The `.deb` depends on them.
 
 ## Windows
 
