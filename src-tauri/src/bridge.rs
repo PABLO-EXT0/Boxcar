@@ -11,10 +11,8 @@ use serde::Deserialize;
 use tauri::{Runtime, State};
 use tauri_plugin_files::Picked;
 
-/// What the phone needs to reach the computer.
+/// What a joining device needs to reach the host.
 #[derive(Clone, Deserialize)]
-// The computer is not told these.
-#[cfg_attr(desktop, allow(dead_code))]
 pub struct Details {
     pub name: String,
     pub password: String,
@@ -28,9 +26,11 @@ pub type Task = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 pub trait Device: Send + Sync + 'static {
     /// Asks for files, or for folders. Blocks for as long as the person likes.
     fn pick(&self, folders: bool) -> Result<Picked, String>;
-    /// The computer starts its Wi-Fi network; the phone joins it. A phone
-    /// without `details` joins the network it joined last.
-    fn connect(&self, screen: Arc<Screen>, details: Option<Details>) -> Task;
+    /// Starts a Wi-Fi network and waits on it for the other device.
+    fn host(&self, screen: Arc<Screen>) -> Task;
+    /// Joins the other device's network. Without `details`, the one joined
+    /// last.
+    fn join(&self, screen: Arc<Screen>, details: Option<Details>) -> Task;
     fn disconnect(&self, screen: Arc<Screen>) -> Task;
     /// Shows a folder below the one received files go to.
     fn open(&self, folder: &str) -> Result<(), String>;
@@ -87,13 +87,19 @@ async fn bridge_add(screen: App<'_>, device: Dev<'_>, folders: bool) -> Result<u
 }
 
 #[tauri::command]
+async fn bridge_host(screen: App<'_>, device: Dev<'_>) -> Result<(), String> {
+    screen.set_problem(None);
+    device.host(Arc::clone(&screen)).await
+}
+
+#[tauri::command]
 async fn bridge_connect(
     screen: App<'_>,
     device: Dev<'_>,
     details: Option<Details>,
 ) -> Result<(), String> {
     screen.set_problem(None);
-    device.connect(Arc::clone(&screen), details).await
+    device.join(Arc::clone(&screen), details).await
 }
 
 #[tauri::command]
@@ -155,6 +161,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
     tauri::generate_handler![
         bridge_view,
         bridge_add,
+        bridge_host,
         bridge_connect,
         bridge_disconnect,
         bridge_open,

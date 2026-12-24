@@ -1,35 +1,130 @@
-//! The computer's half: it makes the Wi-Fi network and waits.
+//! The computer's half: it makes a Wi-Fi network and waits, or joins the
+//! other device's.
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use boxcar_engine::StdStore;
+use boxcar_hotspot::join::{Joined, Joiner};
 use boxcar_hotspot::Hotspot;
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{Network, Platform, Screen, Side};
+use boxcar_screen::{DeviceKind, Network, Platform, Redial, Screen, Side};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_files::{FilesExt, Picked};
+use tokio::net::{TcpSocket, TcpStream};
 
 use crate::bridge::{add_picked, Details, Device, Task};
+
+/// The join to another device's network, shared with the redial.
+#[derive(Default)]
+struct Link {
+    joiner: Joiner,
+    /// The name and password last joined with, and where that led. Kept in
+    /// memory only.
+    last: Mutex<Option<Last>>,
+    /// Whether the thread watching for a lost network runs.
+    watched: AtomicBool,
+}
+
+#[derive(Clone)]
+struct Last {
+    name: String,
+    password: String,
+    at: Option<Joined>,
+}
+
+impl Link {
+    fn last(&self) -> MutexGuard<'_, Option<Last>> {
+        self.last.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Joins, unless already on that very network.
+    async fn join(self: &Arc<Self>, name: String, password: String) -> Result<Joined, String> {
+        let link = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Some(Last {
+                name: n,
+                password: p,
+                at: Some(at),
+            }) = link.last().clone()
+            {
+                if n == name && p == password && link.joiner.is_joined() {
+                    return Ok(at);
+                }
+            }
+            *link.last() = Some(Last {
+                name: name.clone(),
+                password: password.clone(),
+                at: None,
+            });
+            let at = link
+                .joiner
+                .join(&name, &password)
+                .map_err(|e| sentence(&e.to_string()))?;
+            *link.last() = Some(Last {
+                name,
+                password,
+                at: Some(at),
+            });
+            Ok(at)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    async fn leave(self: &Arc<Self>) {
+        let link = self.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || link.joiner.leave()).await;
+    }
+}
+
+/// A socket to the host, from this computer's address on its network.
+async fn reach(at: Joined) -> Result<TcpStream, String> {
+    let mut last = String::new();
+    for _ in 0..5 {
+        let socket = TcpSocket::new_v4().map_err(|e| e.to_string())?;
+        socket
+            .bind(SocketAddr::from((at.local, 0)))
+            .map_err(|e| format!("The link was lost ({e}). Join again."))?;
+        let to = SocketAddr::from((at.host, DEFAULT_PORT));
+        match tokio::time::timeout(Duration::from_secs(3), socket.connect(to)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => last = e.to_string(),
+            Err(_) => last = "no answer".into(),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Err(format!(
+        "Joined the network but could not reach Boxcar on the other device ({last})."
+    ))
+}
 
 pub struct Computer {
     app: AppHandle,
     downloads: PathBuf,
+    link: Arc<Link>,
 }
 
 pub fn platform(app: &AppHandle) -> Result<(Platform, Computer), Box<dyn std::error::Error>> {
     let downloads = app.path().download_dir()?.join("Boxcar");
     let store = Arc::new(StdStore::new(downloads.clone()));
     let data = app.path().app_data_dir()?;
+    let link = Arc::new(Link::default());
+    app.manage(link.clone());
+    // A crash may have left a join behind.
+    tauri::async_runtime::spawn_blocking(boxcar_hotspot::join::cleanup_stale);
     let device = Computer {
         app: app.clone(),
         downloads: downloads.clone(),
+        link: link.clone(),
     };
     let platform = Platform {
         me: Side::Pc,
+        kind: DeviceKind::Computer,
         settings: Some(data.join("settings.json")),
         can_open: true,
         identity: Store::open(data.join("identity.json"), "Computer")?,
@@ -37,16 +132,96 @@ pub fn platform(app: &AppHandle) -> Result<(Platform, Computer), Box<dyn std::er
         sink: store,
         folder: downloads.display().to_string(),
         awake: Box::new(|_| {}),
-        redial: None,
+        redial: Some(redial(link)),
         note: Arc::new(|| None),
     };
     Ok((platform, device))
 }
 
-/// Starts the Wi-Fi network and waits for the phone on it.
-async fn start_network(screen: Arc<Screen>) -> Result<(), String> {
+fn redial(link: Arc<Link>) -> Redial {
+    Box::new(move || {
+        let link = link.clone();
+        Box::pin(async move {
+            let last = link.last().clone().ok_or("Join again by hand.")?;
+            let at = link.join(last.name, last.password).await?;
+            reach(at).await
+        })
+    })
+}
+
+/// Joins the other device's network, then pairs (with a code) or connects
+/// again (without).
+async fn join_network(
+    link: Arc<Link>,
+    screen: Arc<Screen>,
+    details: Option<Details>,
+) -> Result<(), String> {
+    if screen.network_name().is_some() {
+        screen.disconnect().await;
+        stop_network().await?;
+    }
+    let (name, password, code) = match details {
+        Some(d) => (
+            d.name.trim().to_owned(),
+            d.password.chars().filter(|c| !c.is_whitespace()).collect(),
+            d.code,
+        ),
+        None => {
+            let last = link
+                .last()
+                .clone()
+                .ok_or("Type the key shown on the other device.")?;
+            (last.name, last.password, String::new())
+        }
+    };
+    screen.set_joined(true);
+    watch_link(link.clone(), screen.clone());
+    let socket = match link.join(name, password).await {
+        Ok(at) => reach(at).await,
+        Err(e) => Err(e),
+    };
+    match socket {
+        // The network stays joined if only the pairing fails, so that another
+        // code can be tried at once.
+        Ok(socket) => screen.connect(socket, &code).await,
+        Err(e) => {
+            link.leave().await;
+            screen.set_joined(false);
+            Err(e)
+        }
+    }
+}
+
+/// Tells the screen if the joined network goes away, so that it need not wait
+/// for the connection to time out.
+fn watch_link(link: Arc<Link>, screen: Arc<Screen>) {
+    if link.watched.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if link.joiner.lost() {
+                screen.link_down("the Wi-Fi network went away").await;
+            }
+        }
+    });
+}
+
+/// Leaves a joined network and stops a hosted one, as the app closes.
+pub fn closing(app: &AppHandle) {
+    app.state::<Arc<Link>>().joiner.leave();
+    let _ = Hotspot.stop();
+}
+
+/// Starts the Wi-Fi network and waits for the other device on it.
+async fn start_network(link: Arc<Link>, screen: Arc<Screen>) -> Result<(), String> {
     if screen.network_name().is_some() {
         return Ok(());
+    }
+    if screen.is_joined() {
+        screen.disconnect().await;
+        link.leave().await;
     }
     let network = tauri::async_runtime::spawn_blocking(|| Hotspot.start())
         .await
@@ -58,6 +233,12 @@ async fn start_network(screen: Arc<Screen>) -> Result<(), String> {
         radio: network.radio.map(|r| r.describe()),
         warning: network.radio.and_then(|r| r.warning()).map(str::to_owned),
     }));
+    // Never every address: only devices on this network may knock.
+    if network.address == Ipv4Addr::UNSPECIFIED {
+        stop_network().await?;
+        screen.set_network(None);
+        return Err("The network has no address.".into());
+    }
     let address = SocketAddr::from((network.address, DEFAULT_PORT));
     if let Err(e) = screen.listen(address).await {
         stop_network().await?;
@@ -116,13 +297,19 @@ impl Device for Computer {
         list(&self.app, &paths)
     }
 
-    fn connect(&self, screen: Arc<Screen>, _: Option<Details>) -> Task {
-        Box::pin(start_network(screen))
+    fn host(&self, screen: Arc<Screen>) -> Task {
+        Box::pin(start_network(self.link.clone(), screen))
+    }
+
+    fn join(&self, screen: Arc<Screen>, details: Option<Details>) -> Task {
+        Box::pin(join_network(self.link.clone(), screen, details))
     }
 
     fn disconnect(&self, screen: Arc<Screen>) -> Task {
+        let link = self.link.clone();
         Box::pin(async move {
             screen.disconnect().await;
+            link.leave().await;
             stop_network().await
         })
     }

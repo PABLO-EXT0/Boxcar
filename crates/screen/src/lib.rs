@@ -16,15 +16,20 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
+mod key;
 mod trip;
 
+pub use key::phone_network;
 pub use trip::{Arrival, ArrivedLot, Chosen, Kind, LotView, PieceView, Run, Side};
 use trip::{Cargo, Trip};
 
 /// What the platform provides.
 pub struct Platform {
-    /// Which of the two devices this is.
+    /// The role this device has until it hosts or joins: a computer hosts
+    /// ([`Side::Pc`]), a phone joins ([`Side::Phone`]).
     pub me: Side,
+    /// What this device is.
+    pub kind: DeviceKind,
     pub identity: Store,
     pub source: Arc<dyn Source>,
     pub sink: Arc<dyn Sink>,
@@ -37,8 +42,8 @@ pub struct Platform {
     /// How much the device has to stay awake. Must not block, nor call back
     /// into the screen.
     pub awake: Box<dyn Fn(Power) + Send + Sync>,
-    /// Phone: a fresh socket to the computer after a drop, joining its network
-    /// again if need be. `None` on the computer, which only waits.
+    /// Joining: a fresh socket to the host after a drop, joining its network
+    /// again if need be. Not used while hosting, which only waits.
     pub redial: Option<Redial>,
     /// What the system knows about a drop that just happened. May block.
     pub note: Arc<dyn Fn() -> Option<String> + Send + Sync>,
@@ -46,6 +51,32 @@ pub struct Platform {
 
 pub type Redial =
     Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<TcpStream, String>> + Send>> + Send + Sync>;
+
+/// What a device is, for names and pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceKind {
+    Computer,
+    Phone,
+}
+
+impl DeviceKind {
+    /// From the name a device pairs under, which 0.1.1 sends too.
+    fn from_paired(name: &str) -> Option<Self> {
+        match name {
+            "Computer" => Some(Self::Computer),
+            "Phone" => Some(Self::Phone),
+            _ => None,
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::Computer => Self::Phone,
+            Self::Phone => Self::Computer,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
@@ -70,10 +101,10 @@ const IDLE: Duration = Duration::from_secs(30);
 enum Conn {
     #[default]
     Off,
-    /// The computer is waiting for the phone.
+    /// Hosting, and waiting for the other device.
     Waiting,
     Connected,
-    /// The phone is trying to get the link back.
+    /// The joiner is trying to get the link back.
     Reconnecting,
     Lost,
 }
@@ -139,6 +170,11 @@ pub struct View {
     pub run: Run,
     pub link: Link,
     pub names: Sides<&'static str>,
+    /// What the device in each role is. Before the other one has connected, it
+    /// is assumed to be the other kind.
+    pub devices: Sides<DeviceKind>,
+    /// On the other device's Wi-Fi network (joined, whether or not connected).
+    pub joined: bool,
     pub lots: Vec<LotView>,
     /// Measured over the last few seconds; `None` when nothing is moving.
     pub speed: Option<u64>,
@@ -149,7 +185,7 @@ pub struct View {
     pub settings: Settings,
     pub band: Option<String>,
     pub problem: Option<String>,
-    /// The code to type on the phone. Computer only.
+    /// The code to type on the joining device. Host only.
     pub pairing: Option<Pairing>,
     pub network: Option<Network>,
     /// Why the link last dropped. Stays after it is back.
@@ -160,8 +196,12 @@ pub struct View {
     pub can_open: bool,
 }
 
-#[derive(Default)]
 struct Inner {
+    /// The role this device has now.
+    me: Side,
+    /// What the other device last said it is.
+    peer: Option<DeviceKind>,
+    joined: bool,
     conn: Conn,
     network: Option<Network>,
     problem: Option<String>,
@@ -188,6 +228,44 @@ struct Inner {
     epoch: u64,
 }
 
+impl Inner {
+    fn new(me: Side, settings: Settings) -> Self {
+        Self {
+            me,
+            peer: None,
+            joined: false,
+            conn: Conn::default(),
+            network: None,
+            problem: None,
+            last_drop: None,
+            session: None,
+            generation: 0,
+            listener: None,
+            window: None,
+            draft: Cargo::default(),
+            trip: None,
+            lots_made: 0,
+            arrived: Vec::new(),
+            offer: None,
+            outcome: None,
+            settings,
+            closing: None,
+            refused: None,
+            epoch: 0,
+        }
+    }
+
+    /// Takes on a role. Sides are roles, so what arrived earlier swaps with it.
+    fn set_role(&mut self, me: Side) {
+        if self.me != me {
+            self.me = me;
+            for arrival in &mut self.arrived {
+                arrival.from = arrival.from.other();
+            }
+        }
+    }
+}
+
 pub struct Screen {
     platform: Platform,
     inner: Mutex<Inner>,
@@ -209,13 +287,11 @@ impl Screen {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        let inner = Inner::new(platform.me, settings);
         Arc::new(Self {
             platform,
             retries,
-            inner: Mutex::new(Inner {
-                settings,
-                ..Inner::default()
-            }),
+            inner: Mutex::new(inner),
             changing: tokio::sync::Mutex::default(),
         })
     }
@@ -225,8 +301,8 @@ impl Screen {
     }
 
     pub fn view(&self) -> View {
-        let me = self.platform.me;
         let mut inner = self.lock();
+        let me = inner.me;
         // A code that timed out is replaced; one used up by wrong guesses is not.
         let expired = inner.conn == Conn::Waiting
             && inner
@@ -252,10 +328,9 @@ impl Screen {
             },
             run: trip.map_or(Run::Idle, |t| t.run),
             link,
-            names: Sides {
-                pc: "Laptop",
-                phone: "Phone",
-            },
+            names: names(me, self.platform.kind, inner.peer),
+            devices: sides(me, self.platform.kind, inner.peer),
+            joined: inner.joined,
             lots: trip.map_or(&inner.draft, |t| &t.cargo).view(),
             speed: trip
                 .filter(|t| link == Link::On && t.run == Run::Go && t.speed > 0)
@@ -292,6 +367,27 @@ impl Screen {
     /// The name of the network this computer has started, if it has.
     pub fn network_name(&self) -> Option<String> {
         self.lock().network.as_ref().map(|n| n.name.clone())
+    }
+
+    /// Whether this device is on the other one's Wi-Fi network.
+    pub fn set_joined(&self, joined: bool) {
+        self.lock().joined = joined;
+    }
+
+    pub fn is_joined(&self) -> bool {
+        self.lock().joined
+    }
+
+    /// The system says the Wi-Fi link is gone: drop the connection now, without
+    /// waiting for it to time out, and reconnect if joining.
+    pub async fn link_down(self: &Arc<Self>, reason: &str) {
+        let _changing = self.changing.lock().await;
+        if self.lock().conn != Conn::Connected {
+            return;
+        }
+        self.close_session().await;
+        let mut inner = self.lock();
+        self.dropped(&mut inner, Disconnect::Lost(reason.to_owned()));
     }
 
     pub fn set_problem(&self, problem: Option<String>) {
@@ -518,9 +614,9 @@ impl Screen {
         t.job = None;
         t.speed = 0;
         let from = if t.sending {
-            self.platform.me
+            inner.me
         } else {
-            self.platform.me.other()
+            inner.me.other()
         };
         let files = |n: usize| {
             if n == 1 {
@@ -584,7 +680,8 @@ impl Screen {
         inner.trip = Some(t);
     }
 
-    /// Computer: waits for the phone on `address`.
+    /// Host: waits for the other device on `address`, which must be this
+    /// device's address on the direct link and nothing wider.
     pub async fn listen(self: &Arc<Self>, address: SocketAddr) -> Result<SocketAddr, String> {
         let listener = TcpListener::bind(address).await.map_err(|e| {
             format!("Boxcar could not open its connection on this computer ({e}). Is another copy of Boxcar open?")
@@ -601,9 +698,11 @@ impl Screen {
         if let Some(old) = inner.listener.replace(task) {
             old.abort();
         }
+        inner.set_role(Side::Pc);
         inner.window = Some(PairingWindow::new());
         inner.conn = Conn::Waiting;
         inner.problem = None;
+        (self.platform.awake)(Power::Linked);
         Ok(local)
     }
 
@@ -626,8 +725,8 @@ impl Screen {
         }
     }
 
-    /// Phone: pairs with `code`, or connects again if `code` is empty. The
-    /// socket is already connected to the computer.
+    /// Joiner: pairs with `code`, or connects again if `code` is empty. The
+    /// socket is already connected to the host.
     pub async fn connect(self: &Arc<Self>, socket: TcpStream, code: &str) -> Result<(), String> {
         let _ = socket.set_nodelay(true);
         let identity = &self.platform.identity;
@@ -637,6 +736,7 @@ impl Screen {
             boxcar_pairing::pair(socket, identity, code).await
         }
         .map_err(|e| pairing_problem(&e, true))?;
+        self.lock().set_role(Side::Phone);
         self.take(stream).await;
         Ok(())
     }
@@ -649,6 +749,7 @@ impl Screen {
     /// `take`, with `changing` already held.
     async fn take_locked(self: &Arc<Self>, stream: SecureStream<TcpStream>) {
         self.close_session().await;
+        let peer = DeviceKind::from_paired(&stream.peer().name);
         let config = Config {
             idle: IDLE,
             // Offers are answered here, so that the setting can change.
@@ -671,6 +772,7 @@ impl Screen {
                     session.send(job.clone());
                 }
             }
+            inner.peer = peer;
             inner.session = Some(session);
             inner.epoch += 1;
             inner.conn = Conn::Connected;
@@ -697,7 +799,7 @@ impl Screen {
         }
     }
 
-    /// Phone: tries to get the link back until it works, the tries run out, or
+    /// Joiner: tries to get the link back until it works, the tries run out, or
     /// someone connects or leaves. Unfinished sends then carry on by themselves.
     fn reconnect(self: Arc<Self>, epoch: u64) -> Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(async move {
@@ -746,7 +848,7 @@ impl Screen {
             }
             inner.conn = Conn::Lost;
             inner.problem = Some(format!(
-                "The phone could not reconnect. {last} Check the network is still started on the computer, then connect again (leave the code empty)."
+                "Could not reconnect. {last} Check the network is still started on the other device, then connect again (leave the code empty)."
             ));
             (self.platform.awake)(Power::Off);
         })
@@ -764,7 +866,7 @@ impl Screen {
         }
     }
 
-    /// Ends everything: the connection, and on the computer the listening.
+    /// Ends everything: the connection, and on the host the listening.
     /// What is on the train and not yet started stays.
     pub async fn disconnect(&self) {
         let _changing = self.changing.lock().await;
@@ -780,6 +882,7 @@ impl Screen {
             self.finished(&mut inner, true);
         }
         inner.conn = Conn::Off;
+        inner.joined = false;
         inner.network = None;
         inner.window = None;
         inner.problem = None;
@@ -991,10 +1094,10 @@ impl Screen {
     }
 
     fn dropped(self: &Arc<Self>, inner: &mut Inner, why: Disconnect) {
-        let computer = inner.listener.is_some();
+        let hosting = inner.listener.is_some();
         let retry =
-            !computer && self.platform.redial.is_some() && !matches!(why, Disconnect::Protocol(_));
-        inner.conn = if computer {
+            !hosting && self.platform.redial.is_some() && !matches!(why, Disconnect::Protocol(_));
+        inner.conn = if hosting {
             Conn::Waiting
         } else if retry {
             Conn::Reconnecting
@@ -1017,11 +1120,12 @@ impl Screen {
             Disconnect::Protocol(what) => format!(
                 "The other device sent something unexpected ({what}). Check both have the same version of Boxcar."
             ),
-            _ if computer => "The link to the phone dropped. The phone tries to reconnect by itself; keep them close.".into(),
+            _ if hosting => "The link dropped. The other device tries to reconnect by itself; keep them close.".into(),
             _ if retry => "The link dropped. Reconnecting.".into(),
-            _ => "The link between the two devices dropped. Keep them close, then connect again on the phone (leave the code empty).".into(),
+            _ => "The link between the two devices dropped. Keep them close, then join again (leave the code empty).".into(),
         });
-        (self.platform.awake)(match (retry, moving) {
+        // A host stays awake: its network has to outlive the screen going off.
+        (self.platform.awake)(match (retry || hosting, moving) {
             (false, _) => Power::Off,
             (true, false) => Power::Linked,
             (true, true) => Power::Moving,
@@ -1054,14 +1158,47 @@ fn refusal_problem(why: &Refusal, sending: bool) -> String {
     }
 }
 
-fn pairing_problem(e: &boxcar_pairing::Error, phone: bool) -> String {
+fn pairing_problem(e: &boxcar_pairing::Error, joiner: bool) -> String {
     use boxcar_pairing::Error as E;
-    match (e, phone) {
-        (E::WrongCode, true) => "That code did not match. Check the 6 digits on the computer.".into(),
-        (E::WrongCode, false) => "A wrong code was typed on the phone. Try again with the code shown here.".into(),
-        (E::PairingUnavailable, true) => "The computer is not accepting that code. Press \"New code\" on the computer and type the new one.".into(),
-        (E::UnknownDevice | E::Refused, true) => "These two devices are not paired yet. Type the 6-digit code shown on the computer.".into(),
-        (_, true) => format!("The phone reached the computer but they could not set up a safe connection ({e}). Try again."),
-        (_, false) => format!("Something tried to connect and was turned away ({e}). Try again on the phone."),
+    match (e, joiner) {
+        (E::WrongCode, true) => "That code did not match. Check the 6 digits on the other device.".into(),
+        (E::WrongCode, false) => "A wrong code was typed on the other device. Try again with the code shown here.".into(),
+        (E::PairingUnavailable, true) => "The other device is not accepting that code. Press \"New code\" there and type the new one.".into(),
+        (E::UnknownDevice | E::Refused, true) => "These two devices are not paired yet. Type the 6-digit code shown on the other device.".into(),
+        (_, true) => format!("The other device was reached but a safe connection could not be set up ({e}). Try again."),
+        (_, false) => format!("Something tried to connect and was turned away ({e}). Try again on the other device."),
+    }
+}
+
+/// What each role is, `mine` being this device's.
+fn sides(me: Side, mine: DeviceKind, peer: Option<DeviceKind>) -> Sides<DeviceKind> {
+    let theirs = peer.unwrap_or(mine.other());
+    match me {
+        Side::Pc => Sides {
+            pc: mine,
+            phone: theirs,
+        },
+        Side::Phone => Sides {
+            pc: theirs,
+            phone: mine,
+        },
+    }
+}
+
+/// "Laptop" and "Phone", or "This phone" and "Other phone" when both are alike.
+fn names(me: Side, mine: DeviceKind, peer: Option<DeviceKind>) -> Sides<&'static str> {
+    let kinds = sides(me, mine, peer);
+    let same = kinds.pc == kinds.phone;
+    let name = |side: Side, kind: DeviceKind| match (kind, same, side == me) {
+        (DeviceKind::Computer, false, _) => "Laptop",
+        (DeviceKind::Computer, true, true) => "This laptop",
+        (DeviceKind::Computer, true, false) => "Other laptop",
+        (DeviceKind::Phone, false, _) => "Phone",
+        (DeviceKind::Phone, true, true) => "This phone",
+        (DeviceKind::Phone, true, false) => "Other phone",
+    };
+    Sides {
+        pc: name(Side::Pc, kinds.pc),
+        phone: name(Side::Phone, kinds.phone),
     }
 }

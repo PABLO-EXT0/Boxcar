@@ -101,6 +101,11 @@ fn device(dir: &Path, name: &str, redial: Option<Redial>) -> (Arc<Screen>, Power
         } else {
             Side::Pc
         },
+        kind: if redial.is_some() {
+            boxcar_screen::DeviceKind::Phone
+        } else {
+            boxcar_screen::DeviceKind::Computer
+        },
         settings: None,
         can_open: false,
         identity: Store::open(dir.join("identity.json"), name).unwrap(),
@@ -218,7 +223,7 @@ async fn it_gives_up_after_a_few_tries() {
     p.cable.down.store(true, Ordering::SeqCst);
     p.laptop.disconnect().await;
     let view = until(&p.phone, |v| v.link == Link::Lost && !v.reconnecting).await;
-    assert!(view.problem.unwrap().contains("could not reconnect"));
+    assert!(view.problem.unwrap().contains("Could not reconnect"));
     assert_eq!(p.powers.lock().unwrap().last(), Some(&Power::Off));
 }
 

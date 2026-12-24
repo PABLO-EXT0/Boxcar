@@ -196,16 +196,28 @@ impl Hotspot {
     }
 }
 
-/// A new network name and passphrase from the system's random numbers.
+/// A new network name and passphrase from the system's random numbers. Short
+/// enough to type as one key: the four characters ending the name, then the
+/// eight of the passphrase. The first of the four is a letter; a phone's starts
+/// with a digit, which tells a joiner which of the two names to look for.
 #[cfg(any(target_os = "linux", windows, test))]
 fn new_credentials() -> Result<Credentials, Error> {
     // 32 symbols with no look-alikes, so every byte maps to one without bias.
     const SYMBOLS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
-    let mut bytes = [0u8; 20];
+    const LETTERS: usize = 24;
+    let mut bytes = [0u8; 12];
     getrandom::fill(&mut bytes).map_err(|_| Error::StartFailed)?;
+    // Not every byte maps to a letter without bias, so draw again if need be.
+    while usize::from(bytes[0]) >= 256 - 256 % LETTERS {
+        getrandom::fill(&mut bytes[..1]).map_err(|_| Error::StartFailed)?;
+    }
     let text: String = bytes
         .iter()
-        .map(|b| SYMBOLS[usize::from(b % 32)] as char)
+        .enumerate()
+        .map(|(i, &b)| {
+            let among = if i == 0 { LETTERS } else { SYMBOLS.len() };
+            SYMBOLS[usize::from(b) % among] as char
+        })
         .collect();
     Ok(Credentials {
         ssid: format!("Boxcar-{}", &text[..4]),
@@ -221,8 +233,10 @@ mod tests {
     fn credentials_are_fresh_and_fit_wpa2() {
         let (a, b) = (new_credentials().unwrap(), new_credentials().unwrap());
         assert_ne!(a.passphrase, b.passphrase);
-        assert_eq!(a.passphrase.len(), 16);
-        assert!(a.ssid.len() <= 32 && a.ssid.starts_with("Boxcar-"));
+        assert_eq!(a.passphrase.len(), 8);
+        let tag = a.ssid.strip_prefix("Boxcar-").unwrap();
+        assert_eq!(tag.len(), 4);
+        assert!(tag.starts_with(|c: char| c.is_ascii_lowercase()));
     }
 
     #[test]
