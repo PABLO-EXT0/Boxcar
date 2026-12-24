@@ -107,7 +107,8 @@ fn device(dir: &Path, name: &str, redial: Option<Redial>) -> (Arc<Screen>, Power
             boxcar_screen::DeviceKind::Computer
         },
         settings: None,
-        can_open: false,
+        history: Some(dir.join("history.json")),
+        keep: Arc::new(|key, up| key.ancestors().nth(up)?.to_str().map(str::to_owned)),
         identity: Store::open(dir.join("identity.json"), name).unwrap(),
         source: store.clone(),
         sink: store,

@@ -2,7 +2,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -16,9 +16,12 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 
+mod history;
 mod key;
 mod trip;
 
+use history::History;
+pub use history::{openable, Entry};
 pub use key::phone_network;
 pub use trip::{Arrival, ArrivedLot, Chosen, Kind, LotView, PieceView, Run, Side};
 use trip::{Cargo, Trip};
@@ -37,8 +40,12 @@ pub struct Platform {
     pub folder: String,
     /// Where the settings are kept, if anywhere.
     pub settings: Option<PathBuf>,
-    /// Whether this device can show a received folder.
-    pub can_open: bool,
+    /// Where the list of what was sent and received is kept, if anywhere.
+    pub history: Option<PathBuf>,
+    /// Where a sent item is, to open it later. Gets the file that was picked
+    /// and how many folders above it the item is. `None` if it cannot be opened
+    /// again. Called off the screen's threads, so it may block.
+    pub keep: Keep,
     /// How much the device has to stay awake. Must not block, nor call back
     /// into the screen.
     pub awake: Box<dyn Fn(Power) + Send + Sync>,
@@ -49,11 +56,13 @@ pub struct Platform {
     pub note: Arc<dyn Fn() -> Option<String> + Send + Sync>,
 }
 
+pub type Keep = Arc<dyn Fn(&Path, usize) -> Option<String> + Send + Sync>;
+
 pub type Redial =
     Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<TcpStream, String>> + Send>> + Send + Sync>;
 
 /// What a device is, for names and pictures.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceKind {
     Computer,
@@ -193,7 +202,6 @@ pub struct View {
     pub reconnecting: bool,
     pub offer: Option<Offer>,
     pub outcome: Option<Outcome>,
-    pub can_open: bool,
 }
 
 struct Inner {
@@ -215,6 +223,7 @@ struct Inner {
     draft: Cargo,
     trip: Option<Trip>,
     lots_made: u64,
+    history: History,
     arrived: Vec<Arrival>,
     offer: Option<(String, Offer)>,
     outcome: Option<Outcome>,
@@ -229,7 +238,7 @@ struct Inner {
 }
 
 impl Inner {
-    fn new(me: Side, settings: Settings) -> Self {
+    fn new(me: Side, settings: Settings, history: History) -> Self {
         Self {
             me,
             peer: None,
@@ -245,6 +254,7 @@ impl Inner {
             draft: Cargo::default(),
             trip: None,
             lots_made: 0,
+            history,
             arrived: Vec::new(),
             offer: None,
             outcome: None,
@@ -287,7 +297,8 @@ impl Screen {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let inner = Inner::new(platform.me, settings);
+        let history = History::open(platform.history.clone());
+        let inner = Inner::new(platform.me, settings, history);
         Arc::new(Self {
             platform,
             retries,
@@ -356,7 +367,6 @@ impl Screen {
             reconnecting: inner.conn == Conn::Reconnecting,
             offer: inner.offer.as_ref().map(|o| o.1.clone()),
             outcome: inner.outcome.clone(),
-            can_open: self.platform.can_open,
         }
     }
 
@@ -486,7 +496,7 @@ impl Screen {
     }
 
     /// Ends the trip: what arrived stays, the rest is let go.
-    pub fn stop(&self) {
+    pub fn stop(self: &Arc<Self>) {
         let mut inner = self.lock();
         let inner = &mut *inner;
         let Some(t) = inner.trip.as_mut().filter(|t| t.running()) else {
@@ -576,26 +586,49 @@ impl Screen {
         }
     }
 
-    /// The folder a received lot is in, below the folder for received files.
-    /// Empty for loose files.
-    pub fn arrived_folder(&self, lot: &str) -> Option<String> {
-        let inner = self.lock();
-        inner.trip.as_ref().and_then(|t| {
-            let lot = t.cargo.lots.iter().find(|l| l.id == lot)?;
-            let file = lot.pieces.first()?.files.first()?;
-            Some(
-                t.cargo.files[*file]
-                    .pick
-                    .dirs
-                    .first()
-                    .cloned()
-                    .unwrap_or_default(),
-            )
-        })
+    /// What was sent and received, newest first.
+    pub fn shelf(&self) -> Vec<Entry> {
+        self.lock().history.list().to_vec()
+    }
+
+    pub fn shelf_entry(&self, id: u64) -> Option<Entry> {
+        self.lock().history.get(id).cloned()
+    }
+
+    /// Takes an entry off the list; the file stays.
+    pub fn shelf_remove(&self, id: u64) {
+        let mut inner = self.lock();
+        inner.history.remove(id);
+        save_history(&mut inner);
+    }
+
+    /// Puts what has arrived, and passed its check, on the shelf.
+    fn remember(self: &Arc<Self>, inner: &mut Inner, trip: &Trip) {
+        let with = inner.peer.unwrap_or(self.platform.kind.other());
+        let (entries, keys) = trip::shelved(trip, with);
+        if entries.is_empty() {
+            return;
+        }
+        let ids = inner.history.put(entries);
+        save_history(inner);
+        if !trip.sending {
+            return;
+        }
+        // Finding where a sent item is may call into the system, which must
+        // not be waited for here.
+        let screen = self.clone();
+        std::thread::spawn(move || {
+            for (id, (key, up)) in ids.into_iter().zip(keys) {
+                if let Some(at) = (screen.platform.keep)(&key, up) {
+                    screen.lock().history.place(id, Some(at));
+                }
+            }
+            save_history(&mut screen.lock());
+        });
     }
 
     /// Ends the trip on screen. Everything it moved is already stored.
-    fn finished(&self, inner: &mut Inner, stopped: bool) {
+    fn finished(self: &Arc<Self>, inner: &mut Inner, stopped: bool) {
         let Some(mut t) = inner.trip.take() else {
             return;
         };
@@ -610,6 +643,7 @@ impl Screen {
             .map(|f| f.size)
             .sum();
         t.cargo.keep_arrived();
+        self.remember(inner, &t);
         t.run = Run::Done;
         t.job = None;
         t.speed = 0;
@@ -868,7 +902,7 @@ impl Screen {
 
     /// Ends everything: the connection, and on the host the listening.
     /// What is on the train and not yet started stays.
-    pub async fn disconnect(&self) {
+    pub async fn disconnect(self: &Arc<Self>) {
         let _changing = self.changing.lock().await;
         self.close_session().await;
         let mut inner = self.lock();
@@ -909,7 +943,7 @@ impl Screen {
     }
 
     /// Returns `Some` when the device should stay awake more or less.
-    fn apply(&self, inner: &mut Inner, event: Event) -> Option<Power> {
+    fn apply(self: &Arc<Self>, inner: &mut Inner, event: Event) -> Option<Power> {
         // The trip the event is about, if it names one that is on screen.
         let ours = |inner: &Inner, id: &str| inner.trip.as_ref().is_some_and(|t| t.transfer == id);
         match event {
@@ -1024,8 +1058,11 @@ impl Screen {
                 if let Some(f) = t.cargo.files.get_mut(id as usize) {
                     f.done = true;
                 }
-                if saved_as.is_some() {
-                    t.saved = saved_as;
+                if let Some(saved) = saved_as {
+                    if let Some(f) = t.cargo.files.get_mut(id as usize) {
+                        f.saved = Some(saved.clone());
+                    }
+                    t.saved = Some(saved);
                 }
             }
             Event::FileFailed { id, reason } => {
@@ -1094,6 +1131,11 @@ impl Screen {
     }
 
     fn dropped(self: &Arc<Self>, inner: &mut Inner, why: Disconnect) {
+        // What got across is on the shelf even if the trip is never taken up again.
+        if let Some(t) = inner.trip.take() {
+            self.remember(inner, &t);
+            inner.trip = Some(t);
+        }
         let hosting = inner.listener.is_some();
         let retry =
             !hosting && self.platform.redial.is_some() && !matches!(why, Disconnect::Protocol(_));
@@ -1200,5 +1242,11 @@ fn names(me: Side, mine: DeviceKind, peer: Option<DeviceKind>) -> Sides<&'static
     Sides {
         pc: name(Side::Pc, kinds.pc),
         phone: name(Side::Phone, kinds.phone),
+    }
+}
+
+fn save_history(inner: &mut Inner) {
+    if inner.history.save().is_err() {
+        inner.problem = Some("The shelf could not be saved.".into());
     }
 }
