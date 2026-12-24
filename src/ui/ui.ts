@@ -1,7 +1,9 @@
 /** The words around the train: top bar, wagon strip, lever and sheets. Shared by the 3D and plain views. */
 import type { Backend, Details, Kind, Settings, Snapshot } from "../backend/types";
+import { formatKey, parseKey, qrText } from "../link";
 import type { Setup, System, Update } from "../bridge/system";
-import { busy, count, here, lotBytes, lotFiles, other, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
+import { busy, count, here, kindOf, lotBytes, lotFiles, noun, other, peerWords, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
+import { qrSvg } from "./qr";
 import { type Car, type Wagons, KIND_COLOR } from "../wagons";
 
 const P = { swap: "M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", plus: "M12 5v14M5 12h14", list: "M4 6h16M4 12h16M4 18h10", tray: "M12 3v11M7.5 9.5 12 14l4.5-4.5M4 15v4h16v-4", gear: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5", x: "M6 6l12 12M18 6 6 18", check: "m5 12.5 4.5 4.5L19 7.5", wifi: "M3 9.5a13 13 0 0 1 18 0M6.5 13.2a8 8 0 0 1 11 0M10 16.8a3 3 0 0 1 4 0", off: "M3 9.5a13 13 0 0 1 5-3M14 6.300a13 13 0 0 1 7 3.200M6.500 13.200a8 8 0 0 1 4-2M10 16.800a3 3 0 0 1 4 0M4 4l16 16", photo: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", video: "M4 5h16v14H4zM10 9v6l5-3z", song: "M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0", doc: "M6 3h8l4 4v14H6zM9 12h6M9 16h6", zip: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", folder: "M3 6h6l2 2h10v11H3z", first: "M12 20V8M6.500 13 12 7.500 17.500 13M5 4h14" };
@@ -17,7 +19,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   const S = () => backend.snapshot();
   const me = (s: Snapshot) => s.me ?? "pc";
   // only the device that is sending may change what is on the train
-  const mine = (s: Snapshot) => s.me === undefined || s.from === s.me;
+  const mine = (s: Snapshot) => s.canSwap !== false || s.from === me(s);
   const box = document.body.appendChild(Object.assign(document.createElement("dialog"), { id: "sheet" }));
   const toast = document.body.appendChild(Object.assign(document.createElement("div"), { id: "toast" }));
   toast.setAttribute("role", "status");
@@ -38,8 +40,11 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   };
 
   /* ---------- what the screen itself remembers ---------- */
-  const form: Details = { name: "Boxcar-", password: "", code: "" };
-  let connecting = false;
+  // kept in memory only, never stored
+  const form = { key: "", name: "", password: "", code: "" };
+  let connecting: "" | "host" | "join" = "",
+    joining = false,
+    older = false;
   let setup: Setup | null = null,
     setupSaid = "",
     installing = false;
@@ -49,23 +54,49 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     updateSaid = "",
     updating = false;
 
-  async function connect(details?: Details) {
+  async function connect(role: "host" | "join", details?: Details) {
     if (connecting) return;
-    connecting = true;
+    connecting = role;
     again();
     let failed = false;
     try {
-      await backend.connect(details);
+      await (role === "host" ? backend.host() : backend.connect(details));
     } catch (e) {
       failed = true;
       say(e instanceof Error ? e.message : String(e));
     }
-    connecting = false;
-    // the laptop stays on the sheet, which now shows what to type on the phone
+    connecting = "";
+    if (!failed) joining = false;
+    // the host stays on the sheet, which now shows what the other device needs
     if (!failed && S().link === "on") shut();
     again();
     // a failure may be something that can be set up
     if (failed) await checkSetup();
+  }
+  function join() {
+    if (older && (form.name || form.password)) return void connect("join", { name: form.name, password: form.password, code: form.code });
+    if (!form.key.trim()) {
+      // nothing typed: the network joined last
+      if (!form.code.trim()) return void connect("join");
+      return say("Type the key shown on the other device.");
+    }
+    const network = parseKey(form.key);
+    if (!network) return say("The key is 12 letters and numbers, like abcd-efgh-jkmn.");
+    void connect("join", { ...network, code: form.code });
+  }
+  async function scanCode() {
+    let found;
+    try {
+      found = await (await import("./scan")).scan();
+    } catch {
+      return say("The camera could not be used. Type the key instead.");
+    }
+    if (!found) return;
+    form.key = formatKey(found) ?? "";
+    form.code = found.code;
+    older = false;
+    again();
+    await connect("join", found);
   }
   const commands = (manual: string) =>
     manual
@@ -82,7 +113,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   async function install() {
     if (!system || installing) return;
     installing = true;
-    setupSaid = me(S()) === "phone" ? "" : "Installing. This can take a few minutes.";
+    setupSaid = kindOf(S(), me(S())) === "phone" ? "" : "Installing. This can take a few minutes.";
     again();
     try {
       setupSaid = (await system.setupRun()).message;
@@ -174,58 +205,70 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
             .join("")
         : `<p class="none">Nothing yet. Send something and it will be listed here.</p>`),
     link: (s) => {
-      const phone = me(s) === "phone",
-        peer = s.names[phone ? "pc" : "phone"];
+      const phone = kindOf(s, me(s)) === "phone",
+        peer = peerWords(s);
       const notes = [
         s.problem ? `<p class="none" role="alert">${esc(s.problem)}</p>` : "",
         s.lastDrop ? `<p class="none">Last drop: ${esc(s.lastDrop)}.</p>` : "",
         s.network?.radio ? `<p class="none">Wi-Fi network: ${esc(s.network.radio)}.</p>` : "",
         s.network?.warning ? `<p class="warn" role="alert">${esc(s.network.warning)}</p>` : "",
       ].join("");
-      const leave = (label: string) => `<button type="button" class="btn wide" data-u="off">${label}</button>`;
+      const btn = (u: string, label: string, main = false, ic = "", off = false) =>
+        `<button type="button" class="btn${main ? " main" : ""} wide" data-u="${u}" ${off ? "disabled" : ""}>${ic}${label}</button>`;
+      const leave = btn("off", s.network ? "Stop the Wi-Fi network" : "Leave the network");
       if (s.link === "on") {
         const stats = [
           s.internetBytes === null ? "" : `<div><b>${size(s.internetBytes)}</b><small>of internet used</small></div>`,
           s.band && !s.network ? `<div><b>${esc(s.band)}</b><small>direct Wi-Fi</small></div>` : "",
         ].join("");
-        return head(`Connected to ${esc(peer)}`, `The laptop makes its own Wi-Fi and the phone joins it.${noInternet(s) ? " Your router is not involved, so none of your internet quota is used." : ""}`) + (stats && `<div class="stat">${stats}</div>`) + notes + leave(phone ? "Leave the network" : "Disconnect");
+        return head(`Connected to ${esc(peer)}`, `One device makes its own Wi-Fi and the other joins it.${noInternet(s) ? " Your router is not involved, so none of your internet quota is used." : ""}`) + (stats && `<div class="stat">${stats}</div>`) + notes + leave;
       }
       const lost = s.link === "lost" ? "What already arrived is safe. It carries on from the same place once the two connect again." : "";
-      if (phone) {
-        const field = (k: keyof Details, label: string, extra = "") =>
-          `<label class="field">${label}<input id="f-${k}" data-f="${k}" value="${esc(form[k])}" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" ${extra}></label>`;
+      const field = (k: keyof typeof form, label: string, extra = "") =>
+        `<label class="field">${label}<input id="f-${k}" data-f="${k}" value="${esc(form[k])}" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" ${extra}></label>`;
+      const toggle = btn("older", "Older version?").replace('class="btn wide"', `class="more" aria-expanded="${older}"`);
+      if (s.network) {
+        const key = formatKey(s.network);
+        const full = `<dl class="join"><dt>Network name</dt><dd>${esc(s.network.name)}</dd><dt>Password</dt><dd>${esc(s.network.password.replace(/(.{4})(?=.)/g, "$1 "))}</dd></dl>`;
+        const code = `<dl class="join"><dt>Code</dt><dd>${s.pairing ? esc(s.pairing.code) : "none showing (only needed the first time)"}</dd></dl>`;
         return (
-          head(s.reconnecting ? "Reconnecting by itself…" : "Connect to the laptop", lost || "Press the button on the laptop, then type what it shows. The code is only needed the first time.") +
+          head(s.link === "lost" ? "The link dropped" : "Waiting for the other device", lost || "On the other device, open Boxcar and press Join another device.") +
+          (key
+            ? `<div class="qr" role="img" aria-label="Code to scan">${qrSvg(qrText(s.network, s.pairing?.code ?? ""))}</div><dl class="join"><dt>Key</dt><dd>${esc(key)}</dd></dl>`
+            : full) +
+          code +
           notes +
-          field("name", "Network name") +
-          field("password", "Password") +
-          field("code", "6-digit code (leave empty when connecting again)", 'inputmode="numeric"') +
-          `<button type="button" class="btn main wide" data-u="join" ${connecting ? "disabled" : ""}>${icon("wifi")}${connecting ? "Joining. Tap Connect if Android asks." : "Connect to the laptop"}</button>` +
-          (s.link === "lost" ? leave("Leave the network") : "")
+          (key ? toggle + (older ? full : "") : "") +
+          (backend.newCode ? btn("code", "New code") : "") +
+          leave
         );
       }
-      const code = s.pairing
-        ? `${s.pairing.qr ? `<div class="qr"><img src="${esc(s.pairing.qr)}" alt="Pairing code"></div>` : ""}<p class="code">${esc(s.pairing.code)}</p>`
-        : "";
-      if (s.network)
+      const busyWith = connecting === "join" ? (phone ? "Joining. Tap Connect if Android asks." : "Joining. This can take half a minute.") : connecting === "host" ? (phone ? "Starting. Allow what Android asks." : "Starting. Your computer may ask for its password.") : "";
+      if (joining || s.joined || s.reconnecting || s.link === "lost") {
         return (
-          head(s.link === "lost" ? "The link to the phone dropped" : "Waiting for the phone", lost || "Open Boxcar on the phone and type these in.") +
-          `<dl class="join"><dt>Network name</dt><dd>${esc(s.network.name)}</dd><dt>Password</dt><dd>${esc(s.network.password.replace(/(.{4})(?=.)/g, "$1 "))}</dd><dt>Code</dt><dd>${s.pairing ? esc(s.pairing.code) : "none showing (only needed the first time)"}</dd></dl>` +
+          head(s.reconnecting ? "Reconnecting by itself…" : "Join another device", lost || "Press Start on the other device first. The code is only needed the first time.") +
           notes +
-          (backend.newCode ? `<button type="button" class="btn wide" data-u="code">New code</button>` : "") +
-          leave("Stop the Wi-Fi network")
+          (phone ? btn("scan", "Scan the code", true, icon("photo"), !!connecting) : `<p class="warn">This computer's normal Wi-Fi drops while joined. A network cable stays.</p>`) +
+          field("key", "Key", 'placeholder="abcd-efgh-jkmn"') +
+          field("code", "6-digit code (leave empty when connecting again)", 'inputmode="numeric"') +
+          toggle +
+          (older ? field("name", "Network name") + field("password", "Password") : "") +
+          btn("join", busyWith || "Join", !phone, icon("wifi"), !!connecting) +
+          (s.joined ? leave : s.link === "lost" ? "" : btn("back", "Back"))
         );
+      }
+      const start = btn("on", connecting === "host" ? busyWith : "Start the Wi-Fi network", !phone, icon("wifi"), !!connecting),
+        join = btn("joining", "Join another device", phone, "", !!connecting);
       return (
-        head("Connect your phone", lost || "Open the app on the phone and enter what the laptop shows. The code is only needed once.") +
-        code +
+        head("Connect two devices", "One starts a Wi-Fi network and the other joins it. No internet is used for your files.") +
         notes +
-        `<button type="button" class="btn main wide" data-u="on" ${connecting ? "disabled" : ""}>${icon("wifi")}${connecting ? "Starting. Your computer may ask for its password." : "Start the Wi-Fi network"}</button><p class="none">The laptop turns on its own Wi-Fi, and the phone joins.</p>`
+        (phone ? join + start : start + join)
       );
     },
     set: (s) => {
       const toggle = (label: string, on: boolean, u: string) =>
         `<button type="button" role="switch" class="sw" aria-label="${label}" aria-checked="${on}" data-u="${u}"></button>`;
-      const where = me(s) === "phone" ? "Download/Boxcar" : "Downloads, in a folder called Boxcar";
+      const where = kindOf(s, me(s)) === "phone" ? "Download/Boxcar" : "Downloads, in a folder called Boxcar";
       const rows = [
         `<li><div><b>Received files are saved in</b><small>${where}. Nothing is overwritten.</small></div></li>`,
         s.settings.same === undefined ? "" : `<li><div><b>If a file is already there</b></div>${seg(s, "same", { both: "Keep both", skip: "Skip it" })}</li>`,
@@ -251,7 +294,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
         `<ul class="needs">${setup.missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` +
         (setup.manual ? `<pre class="steps">${esc(setup.manual)}</pre>` : "") +
         (setupSaid ? `<p class="none" role="status">${esc(setupSaid)}</p>` : "") +
-        (setup.canInstall ? `<button type="button" class="btn main wide" data-u="install" ${installing ? "disabled" : ""}>${me(s) === "phone" ? "Allow" : "Install"}</button>` : "") +
+        (setup.canInstall ? `<button type="button" class="btn main wide" data-u="install" ${installing ? "disabled" : ""}>${kindOf(s, me(s)) === "phone" ? "Allow" : "Install"}</button>` : "") +
         (commands(setup.manual) ? `<button type="button" class="btn wide" data-u="copy">Copy the command</button>` : "") +
         `<button type="button" class="btn wide" data-u="recheck">Check again</button>`
       );
@@ -320,8 +363,16 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       const l = lot(v);
       if (l) void run(backend.first(v), `${l.name} goes first`);
     } else if (u === "show") void run(backend.open(v));
-    else if (u === "on") void connect();
-    else if (u === "join") void connect({ ...form });
+    else if (u === "on") void connect("host");
+    else if (u === "join") join();
+    else if (u === "scan") void scanCode();
+    else if (u === "joining" || u === "back") {
+      joining = u === "joining";
+      again();
+    } else if (u === "older") {
+      older = !older;
+      again();
+    }
     else if (u === "code") void run(backend.newCode!());
     else if (u === "yes" || u === "no") void run(backend.answer!(u === "yes"));
     else if (u === "install") void install();
@@ -360,7 +411,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   };
   document.addEventListener("input", (e) => {
     const i = e.target as HTMLInputElement;
-    const f = i.dataset?.f as keyof Details | undefined;
+    const f = i.dataset?.f as keyof typeof form | undefined;
     if (f) form[f] = i.value;
   });
   document.addEventListener("change", (e) => {
@@ -391,7 +442,6 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     newsTimer = 0,
     offered = false;
   function words(s: Snapshot) {
-    const phone = me(s) === "phone";
     const chip =
       s.link === "on"
         ? noInternet(s)
@@ -402,10 +452,10 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
           : s.link === "lost"
             ? "Link lost"
             : s.network
-              ? "Waiting for phone"
-              : phone
-                ? "Connect to laptop"
-                : "Connect a phone";
+              ? "Waiting to be joined"
+              : s.joined
+                ? "Not connected"
+                : "Connect devices";
     const way =
       s.canSwap === false
         ? `<span class="to">to</span>`
@@ -450,7 +500,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       eta.textContent = `${size(t.left)}${rate}${time ? `, ${time}` : ""}`;
       $("#num").textContent = t.leftN.toLocaleString("en");
     }
-    $("#word").textContent = s.run === "done" ? "Arrived" : s.link === "lost" && s.run === "go" ? `Waiting for ${phone ? "laptop" : "phone"}` : s.run === "go" && s.link === "on" ? "Pull back to stop" : s.run === "pause" ? "Pull to carry on" : "Pull to go";
+    $("#word").textContent = s.run === "done" ? "Arrived" : s.link === "lost" && s.run === "go" ? (noun(s, "pc") === noun(s, "phone") ? "Waiting for link" : `Waiting for ${noun(s, other(me(s)))}`) : s.run === "go" && s.link === "on" ? "Pull back to stop" : s.run === "pause" ? "Pull to carry on" : "Pull to go";
     $("#stick").setAttribute("aria-valuenow", String(+(s.run === "go" && s.link === "on")));
   }
   let shown = -1;

@@ -36,6 +36,7 @@ export function noBackend(): Backend {
       listeners.forEach((f) => f());
     },
     clear: notYet,
+    host: notYet,
     connect: notYet,
     disconnect: notYet,
     open: notYet,

@@ -64,6 +64,7 @@ export async function bridgeBackend(invoke: Invoke): Promise<Backend> {
     first: (lot) => send("bridge_first", { lot }),
     swap: () => Promise.reject(new Error("Add files on the device that should send them.")),
     clear: () => send("bridge_clear"),
+    host: () => send("bridge_host"),
     connect: (details) => send("bridge_connect", { details: details ?? null }),
     disconnect: () => send("bridge_disconnect"),
     newCode: () => send("bridge_new_code"),

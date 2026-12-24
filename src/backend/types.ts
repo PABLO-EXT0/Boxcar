@@ -10,6 +10,8 @@
  */
 
 export type Side = "pc" | "phone";
+/** What a device is. `Side` is the role it has: "pc" hosts, "phone" joins. */
+export type DeviceKind = "computer" | "phone";
 export type Kind = "photo" | "video" | "song" | "doc" | "zip";
 export type Run = "idle" | "go" | "pause" | "done";
 export type Link = "on" | "lost" | "off";
@@ -54,7 +56,7 @@ export interface Settings {
   speed?: "full" | "easy";
 }
 
-/** What the phone needs to reach the laptop. `code` is empty when connecting again. */
+/** What a joining device needs to reach the host. `code` is empty when connecting again. */
 export interface Details {
   name: string;
   password: string;
@@ -82,15 +84,19 @@ export interface Snapshot {
   band: string | null;
   /** Why direct Wi-Fi failed, in plain words. */
   problem: string | null;
-  /** What to show while pairing: the code on the laptop's screen and, if there is one, its QR picture. */
-  pairing: { code: string; qr?: string } | null;
-  /** Which device this screen is on. Left out means the laptop. */
+  /** The code to type on the joining device. Host only. */
+  pairing: { code: string } | null;
+  /** The role of the device this screen is on. Left out means "pc". */
   me?: Side;
-  /** The Wi-Fi network the laptop has started. Laptop only. */
+  /** What the device in each role is. Left out means a computer and a phone. */
+  devices?: Record<Side, DeviceKind>;
+  /** On the other device's Wi-Fi network, connected or not. */
+  joined?: boolean;
+  /** The Wi-Fi network this device has started. Host only. */
   network?: { name: string; password: string; radio: string | null; warning: string | null } | null;
   /** Why the link last dropped. Stays after it is back. */
   lastDrop?: string | null;
-  /** The phone is getting the link back by itself. */
+  /** The joiner is getting the link back by itself. */
   reconnecting?: boolean;
   /** Something the other device wants to send, waiting for a yes or no. */
   offer?: { files: number; bytes: number } | null;
@@ -126,9 +132,11 @@ export interface Backend {
   swap(): Promise<void>;
   /** Empty the finished trip so that more can be added (run goes from "done" to "idle"). */
   clear(): Promise<void>;
-  /** The laptop starts its network; the phone joins it, with `details` or as before. */
+  /** Start a Wi-Fi network and wait on it for the other device. */
+  host(): Promise<void>;
+  /** Join the other device's network, with `details` or as before. */
   connect(details?: Details): Promise<void>;
-  /** Show a new pairing code. Laptop only. */
+  /** Show a new pairing code. Host only. */
   newCode?(): Promise<void>;
   /** Say yes or no to `offer`. */
   answer?(yes: boolean): Promise<void>;

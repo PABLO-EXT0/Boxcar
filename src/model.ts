@@ -1,5 +1,5 @@
 /** Pure sums and words over a snapshot. */
-import type { Kind, Lot, Piece, Side, Snapshot } from "./backend/types";
+import type { DeviceKind, Kind, Lot, Piece, Side, Snapshot } from "./backend/types";
 
 const MB = 1e6,
   GB = 1e9;
@@ -31,6 +31,15 @@ export function timeLeft(bytes: number, speed: number | null): string {
 }
 
 export const other = (side: Side): Side => (side === "pc" ? "phone" : "pc");
+export const kindOf = (s: Snapshot, side: Side): DeviceKind => s.devices?.[side] ?? (side === "pc" ? "computer" : "phone");
+const NOUN: Record<DeviceKind, string> = { computer: "laptop", phone: "phone" };
+export const noun = (s: Snapshot, side: Side) => NOUN[kindOf(s, side)];
+/** The device in the other role, as this one would say it: "the phone", "the other laptop". */
+export function peerWords(s: Snapshot): string {
+  const me = s.me ?? "pc",
+    theirs = noun(s, other(me));
+  return `the ${theirs === noun(s, me) ? "other " : ""}${theirs}`;
+}
 export const here = (p: Piece) => p.state === "here";
 export const pieces = (s: Snapshot) => s.lots.flatMap((l) => l.pieces);
 export const lotFiles = (l: Lot) => l.pieces.reduce((a, p) => a + p.files, 0);
