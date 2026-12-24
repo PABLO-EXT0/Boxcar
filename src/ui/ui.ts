@@ -490,7 +490,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     else if (!t.n) h = `<h1 class="word">Load the train</h1><h2>Any files, as many as you like</h2><div class="acts"><button type="button" class="btn main" data-u="add">${icon("plus")}Add files</button></div>`;
     else {
       const time = timeLeft(t.all, s.speed);
-      h = `<h1>${t.n.toLocaleString("en")}</h1><h2>${t.n === 1 ? "file" : "files"}, ${size(t.all)}</h2><p>${time ? `${time} to` : "to"} ${esc(s.names[other(s.from)])}</p>`;
+      h = `<h1>${t.n.toLocaleString("en")}</h1><h2>${t.n === 1 ? "file" : "files"}, ${size(t.all)}</h2><p>${time ? `${time} to` : "to"} ${esc(s.names[other(s.from)].replace(/^Other /, "the other "))}</p>`;
     }
     paint($("#say"), h);
     const eta = document.querySelector("#eta");

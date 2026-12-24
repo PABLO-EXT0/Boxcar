@@ -20,7 +20,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #toast{position:fixed;z-index:99;left:50%;top:84px;transform:translate(-50%,-16px);opacity:0;pointer-events:none;background:var(--ink);color:var(--paper);border-radius:99px;padding:11px 22px;font-weight:600;transition:.25s;width:max-content;max-width:90vw;text-align:center}#toast.on{opacity:1;transform:translate(-50%,0)}
 body.over::after{content:"Drop them in";position:fixed;inset:14px;border:5px dashed var(--ink);border-radius:30px;display:grid;place-items:center;font:800 44px Figtree;background:color-mix(in srgb,var(--paper) 78%,#0000);z-index:50;pointer-events:none}
 #tag{position:absolute;z-index:3;left:0;top:0;background:var(--paper);border-radius:20px;padding:12px 14px 12px 18px;box-shadow:0 14px 34px -12px #0007;display:flex;gap:14px;align-items:center;max-width:min(360px,calc(100vw - 24px))}#tag[hidden]{display:none}#tag b{display:block;overflow-wrap:anywhere;line-height:1.2}#tag small{font-size:14px;color:var(--mute)}
-@media(max-width:700px){#bar{left:12px;right:12px;top:12px;flex-wrap:wrap;row-gap:4px;gap:3px}.way{font-size:15px;padding:0 13px;gap:0}#bar>.ib{width:44px;height:44px}.chip{order:9;height:40px;padding:0 12px;font-size:15px;margin:auto}#toast{top:112px}#sheet{margin-bottom:12px}#sheet .in{padding:20px}}
+@media(max-width:700px){#bar{left:12px;right:12px;top:12px;flex-wrap:wrap;row-gap:4px;gap:3px}.way{font-size:15px;padding:0 13px;gap:0}.way b{max-width:26vw}.way{font-size:14px;padding:0 9px}.way .ib{width:36px}.way .to{padding:0 7px}#bar>.ib{width:44px;height:44px}.chip{order:9;height:40px;padding:0 12px;font-size:15px;margin:auto}#toast{top:112px}#sheet{margin-bottom:12px}#sheet .in{padding:20px}}
 @media(max-width:380px){.way{padding:0 9px}.way b{font-size:14px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 :root{--bg:#35b8d4;--ink:#17303a;--paper:#fff8e8;--wash:#f1e5c8;--mute:#66706a;--go:#e2362f;--alarm:#c4281f;--h:176px}
@@ -35,7 +35,7 @@ body.over::after{content:"Drop them in";position:fixed;inset:14px;border:5px das
 @media(max-width:700px){:root{--h:292px}#desk{grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;padding:14px 16px 12px;align-content:start}#cars{grid-row:1;grid-column:1/3;height:112px;margin:0 -16px;padding:2px 16px 8px}#cars li{width:104px}#cars button{padding:8px 10px}#say h1{font-size:46px}#say h1.word{font-size:26px}#lever{width:132px;height:138px;margin-right:-6px}#lever::before{left:8px;right:8px}#lever::after{left:28px;right:28px}}
 
 /* real-app additions */
-.way b{overflow:hidden;text-overflow:ellipsis;max-width:22vw}
+.way b{overflow:hidden;text-overflow:ellipsis;max-width:26vw}
 .code{font:400 40px/1.2 Paytone,sans-serif;text-align:center;letter-spacing:.12em;margin-top:10px}
 .more{display:block;margin:14px auto 0;min-height:36px;font-weight:600;font-size:15px;text-decoration:underline;color:var(--mute)}
 #scan{border:0;padding:16px;background:var(--ink);color:var(--paper);width:min(420px,calc(100vw - 24px));border-radius:24px;text-align:center}#scan::backdrop{background:#000c}#scan video{width:100%;max-height:60vh;aspect-ratio:3/4;object-fit:cover;border-radius:16px;background:#000;display:block;margin-bottom:12px}#scan .btn{color:var(--ink)}

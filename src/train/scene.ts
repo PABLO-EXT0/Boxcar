@@ -138,7 +138,7 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
     g.fillStyle = laptop ? "#2b7690" : "#30647f"; g.beginPath(); g.arc(W * 0.8, H * 0.2, W * 0.34, 0, 7); g.fill();
     const src = k === s.from, n = src ? t.leftN : t.gotN;
     g.fillStyle = "#fff8e8"; g.textAlign = "center";
-    const big = laptop ? 84 : 138, y = laptop ? 64 : 220; // the laptop's label must clear the tunnel
+    const big = laptop ? 76 : 138, y = laptop ? 58 : 220; // the laptop's label must clear the tunnel
     g.font = `400 ${big}px Paytone`; g.fillText(n.toLocaleString("en"), W / 2, y);
     g.font = `700 ${big * 0.44}px Figtree`; g.fillText(src ? "to go" : s.link === "on" ? "arrived" : s.link === "lost" ? "link lost" : "not connected", W / 2, y + big * 0.54);
     e.tx.needsUpdate = true;

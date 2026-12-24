@@ -1,3 +1,5 @@
+import jsQR from "jsqr";
+import qrcode from "qrcode-generator";
 import { describe, expect, it } from "vitest";
 import { formatKey, parseKey, parseQr, qrText } from "./link";
 
@@ -40,4 +42,21 @@ describe("QR code", () => {
     ])
       expect(parseQr(bad)).toBeNull();
   });
+});
+
+it("the scanner reads the code the host draws", () => {
+  const qr = qrcode(0, "M");
+  qr.addData(qrText(phone, "482913"));
+  qr.make();
+  const scale = 4,
+    quiet = 4,
+    side = (qr.getModuleCount() + 2 * quiet) * scale;
+  const pixels = new Uint8ClampedArray(side * side * 4).fill(255);
+  for (let y = 0; y < side; y++)
+    for (let x = 0; x < side; x++) {
+      const row = Math.floor(y / scale) - quiet,
+        col = Math.floor(x / scale) - quiet;
+      if (row >= 0 && col >= 0 && row < qr.getModuleCount() && col < qr.getModuleCount() && qr.isDark(row, col)) pixels.fill(0, (y * side + x) * 4, (y * side + x) * 4 + 3);
+    }
+  expect(parseQr(jsQR(pixels, side, side)!.data)).toEqual({ ...phone, code: "482913" });
 });
