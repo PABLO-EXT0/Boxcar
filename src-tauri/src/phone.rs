@@ -11,7 +11,10 @@ use std::time::Duration;
 
 use boxcar_engine::{PartFile, PartId, Sink, Source, SourceFile, StdStore};
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{DeviceKind, Entry, Keep, Network, Platform, Power, Redial, Screen, Side};
+use boxcar_screen::{
+    openable_on_phone, phone_types, DeviceKind, Entry, Keep, Network, Platform, Power, Redial,
+    Screen, Side,
+};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_files::{Destination, FilesExt, NewFile, Picked as FilePicked, ShelfItem};
 use tauri_plugin_link::{
@@ -256,7 +259,9 @@ async fn host(app: AppHandle, screen: Arc<Screen>) -> Result<(), String> {
     ask_notifications(&app).await;
     if screen.is_joined() {
         screen.disconnect().await;
-        // `host` leaves a joined network itself.
+        // Leave now: hosting may be refused, and the process must not stay
+        // bound to the old network.
+        let _ = app.link().leave().await;
     }
     let (name, password) = boxcar_screen::phone_network()?;
     let info = app
@@ -437,13 +442,17 @@ impl Device for Phone {
                     };
                 }
                 match checked.next() {
-                    Some(c) if c.there => Status {
-                        there: true,
-                        // A folder is seen through the Downloads view.
-                        open: c.open && !e.folder,
-                        show: !e.sent,
-                        note: None,
-                    },
+                    Some(c) if c.there => {
+                        let safe = openable_on_phone(&e.name);
+                        Status {
+                            there: true,
+                            // A folder is seen through the Downloads view.
+                            open: c.open && !e.folder && safe,
+                            show: !e.sent,
+                            note: (!e.folder && !safe)
+                                .then(|| "Not opened from here, to be safe.".into()),
+                        }
+                    }
                     _ if e.sent => Status {
                         note: Some("No longer there, or Android took back access to it.".into()),
                         ..Status::default()
@@ -458,7 +467,11 @@ impl Device for Phone {
         let item = item(entry)
             .filter(|i| !i.folder)
             .ok_or("That cannot be opened from here.")?;
-        self.0.files().open_item(&item).map_err(|e| e.to_string())
+        // The plugin checks the name of the file it really opens.
+        self.0
+            .files()
+            .open_item(&item, &phone_types())
+            .map_err(|e| e.to_string())
     }
 
     fn show(&self, _: &Entry) -> Result<(), String> {

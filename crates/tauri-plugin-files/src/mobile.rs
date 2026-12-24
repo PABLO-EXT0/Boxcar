@@ -101,9 +101,12 @@ impl<R: Runtime> Files<R> {
             .items)
     }
 
-    /// Opens a file in whatever app handles it; an APK in the installer.
-    pub fn open_item(&self, item: &ShelfItem) -> Result<()> {
-        self.run("openItem", json!(item))
+    /// Opens a file in whatever app handles it, if its extension is one of
+    /// `types`. An APK goes to the installer, after the user says yes.
+    pub fn open_item(&self, item: &ShelfItem, types: &[&str]) -> Result<()> {
+        let mut args = json!(item);
+        args["types"] = json!(types);
+        self.run("openItem", args)
     }
 
     pub fn show_downloads(&self) -> Result<()> {

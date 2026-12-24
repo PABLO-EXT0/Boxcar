@@ -21,7 +21,7 @@ mod key;
 mod trip;
 
 use history::History;
-pub use history::{openable, Entry};
+pub use history::{openable, openable_on_phone, phone_types, Entry};
 pub use key::phone_network;
 pub use trip::{Arrival, ArrivedLot, Chosen, Kind, LotView, PieceView, Run, Side};
 use trip::{Cargo, Trip};

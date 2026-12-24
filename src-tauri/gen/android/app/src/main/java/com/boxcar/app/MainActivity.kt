@@ -11,9 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-// The page's sea as it is drawn, and the paper of its bottom desk (src/styles.css).
-private val SKY = Color.parseColor("#19374A")
-private val PAPER = Color.parseColor("#FFF8E8")
+// --bg (sea) and --paper (the bottom desk) of src/styles.css.
+private val SKY = Color.parseColor("#0E3342")
+private val PAPER = Color.parseColor("#15242B")
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {

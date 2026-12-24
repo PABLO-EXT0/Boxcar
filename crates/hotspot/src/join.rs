@@ -3,6 +3,8 @@
 //! Nothing about the network is saved, and the password is handed to the system
 //! without appearing in a process's arguments. See `README.md`.
 
+#[cfg(any(target_os = "linux", windows))]
+use std::sync::TryLockError;
 use std::{fmt, net::Ipv4Addr, sync::Mutex};
 
 use crate::Error;
@@ -59,6 +61,18 @@ impl Joiner {
         self.session().leave();
     }
 
+    /// Leaves unless a join or leave is under way, and never waits for one.
+    /// False if one was: the network is then not left.
+    pub fn try_leave(&self) -> bool {
+        let mut session = match self.session.try_lock() {
+            Ok(session) => session,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        session.leave();
+        true
+    }
+
     /// True once, when the joined network has gone. Ask about once a second.
     /// Never waits: false while a join or leave is under way.
     pub fn lost(&self) -> bool {
@@ -83,6 +97,10 @@ impl Joiner {
     }
 
     pub fn leave(&self) {}
+
+    pub fn try_leave(&self) -> bool {
+        true
+    }
 
     pub fn lost(&self) -> bool {
         false
@@ -139,6 +157,16 @@ fn joined(local: Ipv4Addr, dhcp: Option<Ipv4Addr>, gateway: Option<Ipv4Addr>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn leaving_at_exit_does_not_wait_for_a_busy_joiner() {
+        let joiner = Joiner::default();
+        let busy = joiner.session();
+        assert!(!joiner.try_leave());
+        drop(busy);
+        assert!(joiner.try_leave());
+    }
 
     #[test]
     fn names_and_passwords_are_checked() {

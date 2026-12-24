@@ -149,6 +149,20 @@ pub fn openable(name: &str, executable: bool) -> bool {
     !executable && !stem.is_empty() && OPENABLE.contains(&ext.to_ascii_lowercase().as_str())
 }
 
+/// The kinds of file a phone's "Open" may hand on: the same ones, and an app
+/// package, which Android asks about first.
+pub fn phone_types() -> Vec<&'static str> {
+    OPENABLE.iter().copied().chain(["apk"]).collect()
+}
+
+/// Whether a phone offers "Open" for a file of this name.
+pub fn openable_on_phone(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    !stem.is_empty() && phone_types().contains(&ext.to_ascii_lowercase().as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,6 +228,24 @@ mod tests {
         )
         .unwrap();
         assert_eq!(History::open(Some(path)).list().len(), 1);
+    }
+
+    #[test]
+    fn a_phone_also_opens_app_packages_and_nothing_else() {
+        for name in ["a.jpg", "A.PDF", "game.apk", "Game.APK"] {
+            assert!(openable_on_phone(name), "{name}");
+        }
+        for name in [
+            "a.html",
+            "a.svg",
+            "a.sh",
+            "a.exe",
+            "a.apk.html",
+            ".apk",
+            "noext",
+        ] {
+            assert!(!openable_on_phone(name), "{name}");
+        }
     }
 
     #[test]

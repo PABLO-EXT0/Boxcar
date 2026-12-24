@@ -221,7 +221,11 @@ fn watch_link(link: Arc<Link>, screen: Arc<Screen>) {
 
 /// Leaves a joined network and stops a hosted one, as the app closes.
 pub fn closing(app: &AppHandle) {
-    app.state::<Arc<Link>>().joiner.leave();
+    let link = app.state::<Arc<Link>>();
+    // A join that finishes before the process ends leaves by itself. One cut
+    // off by the exit is cleaned up at the next start (`cleanup_stale`).
+    link.wanted.store(false, Ordering::SeqCst);
+    link.joiner.try_leave();
     let _ = Hotspot.stop();
 }
 

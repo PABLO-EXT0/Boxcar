@@ -3,6 +3,7 @@ package com.boxcar.files
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
@@ -71,6 +72,7 @@ class ShelfArgs {
     lateinit var at: String
     var sent: Boolean = false
     var folder: Boolean = false
+    var types: Array<String> = arrayOf()
 }
 
 @InvokeArg
@@ -453,20 +455,55 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
 
     /**
      * Hands a file to whatever app opens its kind, with leave to read that one
-     * file. An APK goes to Android's installer, where the user decides.
+     * file. Only the kinds in `types` are opened. An APK goes to Android's
+     * installer, after the user says yes here.
      */
     @Command
     fun openItem(invoke: Invoke) {
         val item = invoke.parseArgs(ShelfArgs::class.java)
-        background(invoke) {
-            val uri = find(item)?.takeIf { readable(it) }
-                ?: throw IllegalStateException("That file is not there any more.")
-            val name = if (item.sent) displayName(uri) else item.at.substringAfterLast('/')
-            val extension = name.substringAfterLast('.', "").lowercase()
-            val mime = if (extension == "apk") APK else
-                MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
-                    ?: resolver.getType(uri) ?: "*/*"
-            if (mime == APK && !activity.packageManager.canRequestPackageInstalls()) {
+        io.execute {
+            try {
+                val uri = find(item)?.takeIf { readable(it) }
+                    ?: throw IllegalStateException("That file is not there any more.")
+                val name = if (item.sent) displayName(uri) else item.at.substringAfterLast('/')
+                val extension = name.substringAfterLast('.', "").lowercase()
+                check(name.lastIndexOf('.') > 0 && extension in item.types) {
+                    "That is not opened from here, to be safe."
+                }
+                if (extension == "apk") {
+                    confirmInstall(invoke, uri, item.sent)
+                } else {
+                    val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                        ?: "*/*"
+                    view(uri, mime)
+                    invoke.resolve()
+                }
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun confirmInstall(invoke: Invoke, uri: Uri, sent: Boolean) {
+        activity.runOnUiThread {
+            try {
+                val question = if (sent) "Install this app?"
+                else "This app came from the other device. Install it?"
+                AlertDialog.Builder(activity)
+                    .setMessage(question)
+                    .setPositiveButton("Install") { _, _ -> install(invoke, uri) }
+                    .setNegativeButton("Cancel") { _, _ -> invoke.resolve() }
+                    .setOnCancelListener { invoke.resolve() }
+                    .show()
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private fun install(invoke: Invoke, uri: Uri) {
+        try {
+            if (!activity.packageManager.canRequestPackageInstalls()) {
                 activity.startActivity(
                     Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -475,16 +512,22 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
                 )
                 throw IllegalStateException("Allow installs from Boxcar, then press Open again.")
             }
-            try {
-                activity.startActivity(
-                    Intent(Intent.ACTION_VIEW)
-                        .setDataAndType(uri, mime)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                )
-            } catch (e: ActivityNotFoundException) {
-                throw IllegalStateException("No app on this phone opens this kind of file.")
-            }
-            JSObject()
+            view(uri, APK)
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject(e.message ?: e.toString())
+        }
+    }
+
+    private fun view(uri: Uri, mime: String) {
+        try {
+            activity.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
+        } catch (e: ActivityNotFoundException) {
+            throw IllegalStateException("No app on this phone opens this kind of file.")
         }
     }
 
