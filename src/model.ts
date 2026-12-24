@@ -87,3 +87,16 @@ export const hash = (id: string) => {
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 9973;
   return h;
 };
+
+/** When something happened, in words: "today 14:32", "yesterday 09:05", "3 Dec 18:00". */
+export function ago(seconds: number, now: number): string {
+  const then = new Date(seconds * 1000),
+    today = new Date(now);
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((day(today) - day(then)) / 86_400_000);
+  const clock = `${String(then.getHours()).padStart(2, "0")}:${String(then.getMinutes()).padStart(2, "0")}`;
+  if (days === 0) return `today ${clock}`;
+  if (days === 1) return `yesterday ${clock}`;
+  const month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ")[then.getMonth()];
+  return `${then.getDate()} ${month}${then.getFullYear() === today.getFullYear() ? "" : ` ${then.getFullYear()}`} ${clock}`;
+}

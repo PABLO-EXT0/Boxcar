@@ -49,6 +49,30 @@ export interface Arrival {
   lots: { id: string; name: string; kind: Kind; files: number; bytes: number }[];
 }
 
+/** One line of the shelf: something this device sent or received. */
+export interface ShelfRow {
+  id: number;
+  name: string;
+  kind: Kind;
+  /** A whole folder, listed once. */
+  folder: boolean;
+  files: number;
+  bytes: number;
+  /** Seconds since 1970. */
+  time: number;
+  /** Sent from this device; otherwise received on it. */
+  sent: boolean;
+  /** What the other device was. */
+  with: DeviceKind;
+  /** Still where it was. */
+  there: boolean;
+  open: boolean;
+  /** "Show in folder" does something. */
+  show: boolean;
+  /** Why it cannot be opened. */
+  note: string | null;
+}
+
 export interface Settings {
   ask: boolean;
   /** Left out where the app cannot do it; the screen then does not offer it. */
@@ -102,8 +126,6 @@ export interface Snapshot {
   offer?: { files: number; bytes: number } | null;
   /** How the finished trip ended, in words. */
   outcome?: { title: string; detail: string } | null;
-  /** False where a received folder cannot be shown from the app. */
-  canOpen?: boolean;
   /** False where the direction is simply whoever adds files. */
   canSwap?: boolean;
   /** Ready-made folders offered in the add sheet (the demo's sample folders). */
@@ -141,7 +163,12 @@ export interface Backend {
   /** Say yes or no to `offer`. */
   answer?(yes: boolean): Promise<void>;
   disconnect(): Promise<void>;
-  /** Show an arrived lot's folder. */
-  open(lotId: string): Promise<void>;
+  /** What this device has sent and received, newest first. */
+  shelf(): Promise<ShelfRow[]>;
+  shelfOpen(id: number): Promise<void>;
+  /** Show where it is. */
+  shelfShow(id: number): Promise<void>;
+  /** Take it off the list. The file is left alone. */
+  shelfRemove(id: number): Promise<void>;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>;
 }

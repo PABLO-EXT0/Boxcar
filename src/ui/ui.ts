@@ -1,8 +1,8 @@
 /** The words around the train: top bar, wagon strip, lever and sheets. Shared by the 3D and plain views. */
-import type { Backend, Details, Kind, Settings, Snapshot } from "../backend/types";
+import type { Backend, Details, Kind, Settings, ShelfRow, Snapshot } from "../backend/types";
 import { formatKey, parseKey, qrText } from "../link";
 import type { Setup, System, Update } from "../bridge/system";
-import { busy, count, here, kindOf, lotBytes, lotFiles, noun, other, peerWords, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
+import { busy, count, ago, here, kindOf, lotBytes, lotFiles, noun, other, peerWords, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
 import { qrSvg } from "./qr";
 import { type Car, type Wagons, KIND_COLOR } from "../wagons";
 
@@ -12,7 +12,7 @@ export const icon = (n: keyof typeof P, z = 22) =>
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
-type Sheet = "add" | "list" | "arrived" | "link" | "set" | "room" | "setup";
+type Sheet = "add" | "list" | "shelf" | "link" | "set" | "room" | "setup";
 
 export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   const $ = <E extends HTMLElement = HTMLElement>(q: string) => document.querySelector<E>(q)!;
@@ -162,6 +162,24 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     again();
   }
 
+  /* ---------- the shelf ---------- */
+  let rows: ShelfRow[] | null = null,
+    filter: "all" | "in" | "sent" = "all",
+    seen = "";
+  async function loadShelf() {
+    try {
+      rows = await backend.shelf();
+    } catch (e) {
+      rows ??= [];
+      say(e instanceof Error ? e.message : String(e));
+    }
+    again();
+  }
+  // files may have been moved or deleted while the app was away
+  addEventListener("focus", () => {
+    if (box.open && open === "shelf") void loadShelf();
+  });
+
   /* ---------- sheets ---------- */
   let open: Sheet | "" = "",
     painted = "";
@@ -197,13 +215,22 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       });
       return head(t.n ? `${count(t.n)}, ${size(t.all)}` : "Nothing picked yet", `From ${esc(s.names[s.from])} to ${esc(s.names[other(s.from)])}`) + `<ul>${rows.join("")}</ul>` + (busy(s) ? `<button type="button" class="btn wide" data-u="stop">Stop the trip</button>` : `<button type="button" class="btn wide" data-u="add">${icon("plus")}Add more</button>`);
     },
-    arrived: (s) =>
-      head("Arrived", "Everything that got through, newest first") +
-      (s.arrived.length
-        ? s.arrived
-            .map((a) => `<section><h3>${esc(s.names[a.from])} to ${esc(s.names[other(a.from)])}<span>${count(a.lots.reduce((n, l) => n + l.files, 0))}, ${size(a.lots.reduce((n, l) => n + l.bytes, 0))}</span></h3><ul>${a.lots.map((l) => row(l, l.files, l.bytes, s.canOpen === false ? "" : `<button type="button" class="btn" data-u="show" data-v="${esc(l.id)}">Open</button>`)).join("")}</ul></section>`)
-            .join("")
-        : `<p class="none">Nothing yet. Send something and it will be listed here.</p>`),
+    shelf: (s) => {
+      const tab = (v: typeof filter, t: string) => `<button type="button" data-u="filter" data-v="${v}" aria-pressed="${filter === v}">${t}</button>`;
+      const shown = (rows ?? []).filter((r) => filter === "all" || r.sent === (filter === "sent"));
+      const items = shown.map((r) => {
+        const phone = r.with === "phone",
+          who = `${phone === (kindOf(s, me(s)) === "phone") ? "the other" : "the"} ${phone ? "phone" : "laptop"}`;
+        const b = (u: string, label: string, cls = "btn") => `<button type="button" class="${cls}" data-u="${u}" data-v="${r.id}">${label}</button>`;
+        return `<li class="${r.there || !r.note ? "" : "off"}"><span class="k">${icon(r.folder ? "folder" : r.kind)}</span><div><b>${esc(r.name)}</b><small>${r.folder ? `Folder, ${count(r.files)}, ` : ""}${size(r.bytes)}</small><small>${r.sent ? "Sent to" : "Received from"} ${who}, ${ago(r.time, Date.now())}</small>${r.note ? `<small class="why">${esc(r.note)}</small>` : ""}<p class="acts">${r.open ? b("sopen", "Open", "btn main") : ""}${r.show ? b("sshow", "Show in folder") : ""}${b("sdrop", "Remove from list", "more")}</p></div></li>`;
+      });
+      const none = { all: "Nothing yet. What you send and receive will be listed here.", in: "Nothing received yet.", sent: "Nothing sent yet." }[filter];
+      return (
+        head("Shelf", "What this device sent and received, newest first. Removing from the list keeps the file.") +
+        `<span class="seg" role="group" aria-label="Show">${tab("all", "All")}${tab("in", "Received")}${tab("sent", "Sent")}</span>` +
+        (rows === null ? `<p class="none">Looking…</p>` : items.length ? `<ul class="shelf">${items.join("")}</ul>` : `<p class="none">${none}</p>`)
+      );
+    },
     link: (s) => {
       const phone = kindOf(s, me(s)) === "phone",
         peer = peerWords(s);
@@ -305,6 +332,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   };
   function show(k: Sheet) {
     open = k;
+    if (k === "shelf") void loadShelf();
     painted = V[k](S());
     box.innerHTML = `<div class="in">${painted}</div>`;
     if (!box.open) box.showModal();
@@ -362,7 +390,12 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     } else if (u === "first") {
       const l = lot(v);
       if (l) void run(backend.first(v), `${l.name} goes first`);
-    } else if (u === "show") void run(backend.open(v));
+    } else if (u === "filter") {
+      filter = v as typeof filter;
+      again();
+    } else if (u === "sopen") void run(backend.shelfOpen(+v)).then(loadShelf);
+    else if (u === "sshow") void run(backend.shelfShow(+v)).then(loadShelf);
+    else if (u === "sdrop") void run(backend.shelfRemove(+v)).then(loadShelf);
     else if (u === "on") void connect("host");
     else if (u === "join") join();
     else if (u === "scan") void scanCode();
@@ -442,6 +475,14 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     newsTimer = 0,
     offered = false;
   function words(s: Snapshot) {
+    // a trip that has just ended, or dropped, may have put something on the shelf
+    const moved = `${s.run} ${s.link} ${s.outcome?.title ?? ""}`;
+    if (moved !== seen && box.open && open === "shelf") {
+      void loadShelf();
+      // where a sent item is gets noted a moment after it arrives
+      setTimeout(() => void loadShelf(), 1500);
+    }
+    seen = moved;
     const chip =
       s.link === "on"
         ? noInternet(s)
@@ -460,7 +501,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       s.canSwap === false
         ? `<span class="to">to</span>`
         : `<button type="button" class="ib" data-u="swap" aria-label="Swap direction" title="Swap direction">${icon("swap")}</button>`;
-    paint($("#bar"), `<div class="way" role="group" aria-label="Direction"><b>${esc(s.names[s.from])}</b>${way}<b>${esc(s.names[other(s.from)])}</b></div><button type="button" class="chip ${s.link}" data-u="link">${icon(s.link === "on" ? "wifi" : "off", 20)}<span>${chip}</span></button><span class="sp"></span><button type="button" class="ib" data-u="list" aria-label="See the list" title="See the list">${icon("list")}</button><button type="button" class="ib" data-u="arrived" aria-label="Arrived" title="Arrived">${icon("tray")}</button><button type="button" class="ib" data-u="set" aria-label="Settings" title="Settings">${icon("gear")}</button>`);
+    paint($("#bar"), `<div class="way" role="group" aria-label="Direction"><b>${esc(s.names[s.from])}</b>${way}<b>${esc(s.names[other(s.from)])}</b></div><button type="button" class="chip ${s.link}" data-u="link">${icon(s.link === "on" ? "wifi" : "off", 20)}<span>${chip}</span></button><span class="sp"></span><button type="button" class="ib" data-u="list" aria-label="See the list" title="See the list">${icon("list")}</button><button type="button" class="ib" data-u="shelf" aria-label="Shelf: sent and received" title="Shelf">${icon("tray")}</button><button type="button" class="ib" data-u="set" aria-label="Settings" title="Settings">${icon("gear")}</button>`);
 
     // one line of news above the train: a problem, or how the last trip went
     const news = s.problem ?? s.network?.warning ?? (s.run === "done" ? (s.outcome?.detail ?? "") : "");
@@ -485,7 +526,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     let h: string;
     if (s.offer) h = `<h1 class="word">Receive ${count(s.offer.files)}?</h1><h2>${size(s.offer.bytes)} from ${esc(s.names[other(me(s))])}</h2><div class="acts"><button type="button" class="btn main" data-u="yes">Yes</button><button type="button" class="btn" data-u="no">No</button></div>`;
     else if (s.link === "lost" && busy(s)) h = `<h1 class="word">Bridge is up</h1><h2>${count(t.gotN)} already arrived</h2><div class="acts"><button type="button" class="btn main" data-u="link">Connection</button>${stop}</div>`;
-    else if (s.run === "done") h = `<h1 class="word">${s.outcome ? esc(s.outcome.title) : `All ${t.n.toLocaleString("en")} arrived`}</h1><h2>${size(t.all)}${net}</h2><div class="acts"><button type="button" class="btn main" data-u="arrived">${s.canOpen === false ? "See" : "Open"}</button><button type="button" class="btn" data-u="fresh">Send more</button></div>`;
+    else if (s.run === "done") h = `<h1 class="word">${s.outcome ? esc(s.outcome.title) : `All ${t.n.toLocaleString("en")} arrived`}</h1><h2>${size(t.all)}${net}</h2><div class="acts"><button type="button" class="btn main" data-u="shelf">See the shelf</button><button type="button" class="btn" data-u="fresh">Send more</button></div>`;
     else if (busy(s)) h = `<h1 id="num"></h1><h2>${s.run === "pause" ? "files waiting" : "files still to go"}</h2><p id="eta"></p>${s.run === "pause" ? `<div class="acts">${stop}</div>` : ""}`;
     else if (!t.n) h = `<h1 class="word">Load the train</h1><h2>Any files, as many as you like</h2><div class="acts"><button type="button" class="btn main" data-u="add">${icon("plus")}Add files</button></div>`;
     else {
