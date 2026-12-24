@@ -7,7 +7,7 @@ The computer's own Wi-Fi network, which the phone joins, and joining another dev
 ```rust
 let network = boxcar_hotspot::Hotspot.start()?; // Network
 network.credentials.ssid;        // "Boxcar-xxxx"
-network.credentials.passphrase;  // 16 characters, new on every start; `Debug` hides it
+network.credentials.passphrase;  // 8 characters, new on every start; `Debug` hides it
 network.address;                 // this computer's Ipv4Addr on the network
 boxcar_hotspot::Hotspot.lost();  // true once, if it went down by itself
 boxcar_hotspot::Hotspot.stop()?;

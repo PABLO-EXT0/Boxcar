@@ -40,15 +40,25 @@ On Linux the laptop's Wi-Fi is taken over by Boxcar while the test runs, so the 
 
 ## 4. Connect
 
-1. **Laptop:** open Boxcar, press **Connect a phone** at the top, then **Start the Wi-Fi network**.
+One device **starts** a Wi-Fi network and the other **joins** it. Any two work. Start with laptop and phone:
+
+1. **Laptop:** open Boxcar, press **Connect devices** at the top, then **Start the Wi-Fi network**.
    - Linux may ask for your computer password. Type it.
    - If Windows shows a firewall question, tick **both** Private and Public, then **Allow**.
-2. The laptop shows a network name, a password and a 6-digit code. On Linux it also shows what the Wi-Fi network is using, for example "5 GHz, channel 36, 80 MHz wide", and warns if it is stuck on a slow setting. Note both down.
-3. **Phone:** open Boxcar, press **Connect to laptop** and type those three in. Spaces in the password do not matter.
-4. Press **Connect to the laptop**. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
+2. The laptop shows a QR code, a **key** like `abcd-efgh-jkmn` and a 6-digit **code**. On Linux it also shows what the Wi-Fi network is using, for example "5 GHz, channel 36, 80 MHz wide", and warns if it is stuck on a slow setting. Note both down.
+3. **Phone:** open Boxcar, press **Connect devices**, **Join another device**, then **Scan the code** (allow the camera). If scanning does not work, type the key and the code and press **Join**.
+4. Say yes to Android's questions (nearby devices, notifications, and connecting to the network).
 5. The button at the top of both screens changes to **Direct Wi-Fi**.
 
-The code lasts 2 minutes and a new one appears by itself.
+The code lasts 2 minutes and a new one appears by itself. An older Boxcar (0.1.1) on one side: press **Older version?** to see, or type, the full network name and password.
+
+### Also try: phone starts, laptop joins
+
+1. **Phone:** **Start the Wi-Fi network**. Allow "Nearby devices" (on Android 12 or older: precise location). The phone's Wi-Fi must be on and its hotspot off.
+2. **Laptop:** **Join another device**, type the key and code, **Join**. The laptop's normal Wi-Fi drops while joined; a network cable stays.
+3. Send a file each way, then **Leave the network** on the laptop and check its usual Wi-Fi comes back.
+
+Phone to phone and laptop to laptop work the same way, if you have a second one.
 
 **Turn off every VPN or proxy app on the phone first** (disconnect it inside the app, and check the key or VPN icon is gone from the top of the screen). If Android's **Always-on VPN** or **Block connections without VPN** is on (Settings, search "VPN"), turn that off for the test too. Otherwise the phone may send Boxcar's connection into the VPN instead of to the laptop.
 
@@ -63,9 +73,9 @@ While a file moves, the phone's screen does not time out. Leave Boxcar in front 
 
 The file arrives in **Downloads/Boxcar** (laptop) or **Download/Boxcar** (phone). The phone needs free space of twice the file's size.
 
-If the laptop sleeps, its Wi-Fi is switched off or you choose another network, Boxcar should say the network went down. Start it again and type the new name and password on the phone.
+If the laptop sleeps, its Wi-Fi is switched off or you choose another network, Boxcar should say the network went down. Start it again and join again with the new key.
 
-If the link drops, the phone reconnects and the file carries on by itself. It tries 10 times over a few minutes; if it gives up, **clear the code box** and press **Connect to the laptop**. The phone shows **Last drop:** with what it knows about why. Include that line in your report.
+If the link drops, the phone reconnects and the file carries on by itself. It tries 10 times over a few minutes; if it gives up, **clear the code box** and press **Join**. The phone shows **Last drop:** with what it knows about why. Include that line in your report.
 
 Optional, to try this: during a transfer, turn the phone's Wi-Fi off, wait a few seconds and turn it on again. It should continue, not start over. Android may ask you to tap **Connect** again.
 
@@ -99,7 +109,7 @@ The app itself does not measure internet use, so it says nothing about it.
 
 ## 8. Stop and undo
 
-1. Phone: **Leave the network**. Laptop: **Stop the Wi-Fi network**. Closing Boxcar on the laptop also ends the network.
+1. The joined device: **Leave the network**. The other: **Stop the Wi-Fi network**. Closing Boxcar on the laptop also ends the network.
 2. To remove everything: uninstall Boxcar on both, and delete the `Boxcar` folder in Downloads.
 3. If the laptop's Wi-Fi does not come back, switch Wi-Fi off and on, or restart the laptop. Boxcar changes nothing that survives a restart.
 

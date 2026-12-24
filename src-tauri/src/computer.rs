@@ -28,6 +28,9 @@ struct Link {
     last: Mutex<Option<Last>>,
     /// Whether the thread watching for a lost network runs.
     watched: AtomicBool,
+    /// False once the person has left, so that a reconnect already under way
+    /// does not join again behind their back.
+    wanted: AtomicBool,
 }
 
 #[derive(Clone)]
@@ -65,6 +68,10 @@ impl Link {
                 .joiner
                 .join(&name, &password)
                 .map_err(|e| sentence(&e.to_string()))?;
+            if !link.wanted.load(Ordering::SeqCst) {
+                link.joiner.leave();
+                return Err("Joining was called off.".into());
+            }
             *link.last() = Some(Last {
                 name,
                 password,
@@ -77,6 +84,7 @@ impl Link {
     }
 
     async fn leave(self: &Arc<Self>) {
+        self.wanted.store(false, Ordering::SeqCst);
         let link = self.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || link.joiner.leave()).await;
     }
@@ -174,6 +182,7 @@ async fn join_network(
             (last.name, last.password, String::new())
         }
     };
+    link.wanted.store(true, Ordering::SeqCst);
     screen.set_joined(true);
     watch_link(link.clone(), screen.clone());
     let socket = match link.join(name, password).await {
