@@ -50,7 +50,9 @@ impl HostRequest {
         }
         // The message never quotes it.
         if !((8..=63).contains(&self.passphrase.len()) && printable(&self.passphrase)) {
-            return Err(Error::Invalid("the password must be 8 to 63 plain characters"));
+            return Err(Error::Invalid(
+                "the password must be 8 to 63 plain characters",
+            ));
         }
         Ok(())
     }
@@ -174,7 +176,10 @@ mod tests {
         let ok = |ssid: &str, pass: &str| request(ssid, pass).validate().is_ok();
         let name = "DIRECT-bx-ab12";
         assert!(ok(name, "12345678"));
-        assert!(ok(&format!("DIRECT-bx-{}", "a".repeat(22)), &"p".repeat(63)));
+        assert!(ok(
+            &format!("DIRECT-bx-{}", "a".repeat(22)),
+            &"p".repeat(63)
+        ));
         for bad in [
             "DIRECT-bx-",
             "DIRECT-zz-ab12",
