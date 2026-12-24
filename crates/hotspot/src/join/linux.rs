@@ -40,6 +40,7 @@ pub struct Linux<S: System> {
 }
 
 struct Link {
+    name: String,
     interface: String,
     /// The connection the card had before, to go back to.
     previous: Option<String>,
@@ -51,6 +52,7 @@ impl<S: System> Linux<S> {
         let interface = self.find_wifi()?;
         cleanup_stale(&self.system);
         let link = Link {
+            name: name.to_owned(),
             previous: self.active(&interface),
             interface,
         };
@@ -61,7 +63,7 @@ impl<S: System> Linux<S> {
                 Ok(joined)
             }
             Err(error) => {
-                cleanup_stale(&self.system);
+                self.remove(&link.name);
                 self.go_back(&link);
                 Err(error)
             }
@@ -74,7 +76,7 @@ impl<S: System> Linux<S> {
         };
         // If the user has since chosen another network, leave that alone.
         let ours = self.is_up(&link.interface);
-        cleanup_stale(&self.system);
+        self.remove(&link.name);
         if ours {
             self.go_back(&link);
         }
@@ -87,13 +89,27 @@ impl<S: System> Linux<S> {
         if self.is_up(&link.interface) {
             return false;
         }
-        cleanup_stale(&self.system);
-        self.link = None;
+        if let Some(link) = self.link.take() {
+            self.remove(&link.name);
+        }
         true
     }
 
     pub fn is_joined(&self) -> bool {
         self.link.is_some()
+    }
+
+    /// Deletes the profile. Where NetworkManager uses iwd, iwd also writes
+    /// down each network it joins, password included, so ask it to forget a
+    /// Boxcar one. Other names may be networks the person wants kept.
+    fn remove(&self, name: &str) {
+        cleanup_stale(&self.system);
+        let boxcar = name.starts_with("Boxcar-") || name.starts_with("DIRECT-bx-");
+        if boxcar && self.system.has("iwctl") {
+            let _ = self
+                .system
+                .run("iwctl", &["known-networks", name, "forget"], None);
+        }
     }
 
     fn nmcli(&self, args: &[&str], input: Option<&str>) -> Option<Output> {

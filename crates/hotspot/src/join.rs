@@ -107,7 +107,8 @@ pub fn cleanup_stale() {
 #[cfg(any(target_os = "linux", windows, test))]
 fn check(name: &str, password: &str) -> Result<(), Error> {
     let odd = |c: char| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}');
-    if name.is_empty() || name.len() > 32 || name.chars().any(odd) {
+    // A leading hyphen could be read as an option.
+    if name.is_empty() || name.len() > 32 || name.starts_with('-') || name.chars().any(odd) {
         return Err(Error::BadName);
     }
     if !(8..=63).contains(&password.len()) || !password.bytes().all(|b| (b' '..=b'~').contains(&b))
@@ -141,10 +142,18 @@ mod tests {
 
     #[test]
     fn names_and_passwords_are_checked() {
-        for name in ["Boxcar-ab3k", "DIRECT-bx-ab3k", "-x", "é", &"n".repeat(32)] {
+        for name in ["Boxcar-ab3k", "DIRECT-bx-ab3k", "é", &"n".repeat(32)] {
             assert_eq!(check(name, "12345678"), Ok(()), "{name}");
         }
-        for name in ["", "a\nb", "a\0", &"n".repeat(33), &"é".repeat(17)] {
+        for name in [
+            "",
+            "-x",
+            "--ask",
+            "a\nb",
+            "a\0",
+            &"n".repeat(33),
+            &"é".repeat(17),
+        ] {
             assert_eq!(check(name, "12345678"), Err(Error::BadName));
         }
         assert_eq!(check("n", &"p".repeat(63)), Ok(()));

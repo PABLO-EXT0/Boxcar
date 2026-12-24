@@ -19,6 +19,7 @@ struct State {
     up: bool,
     status_code: i32,
     pauses: usize,
+    forgotten: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -38,13 +39,17 @@ impl System for Fake {
     }
 
     fn pause(&self) {
-        self.0.lock().unwrap().pauses += 1;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).pauses += 1;
     }
 
     fn run(&self, program: &str, args: &[&str], input: Option<&str>) -> Option<Output> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if program == "id" {
             return output(0, "sam\n", "");
+        }
+        if program == "iwctl" {
+            state.forgotten.push(args.join(" "));
+            return output(0, "", "");
         }
         state
             .calls
@@ -112,6 +117,7 @@ fn joiner() -> (Linux<Fake>, Arc<Mutex<State>>) {
         up: false,
         status_code: 0,
         pauses: 0,
+        forgotten: Vec::new(),
     }));
     let system = Fake(state.clone());
     (Linux { system, link: None }, state)
@@ -138,7 +144,7 @@ fn joins_and_keeps_the_password_out_of_every_argument() {
         .calls
         .iter()
         .flatten()
-        .all(|a| !a.contains("ss") || a.starts_with("passwd") || a.contains("ssid")));
+        .all(|a| !a.contains("pa ss") && !a.contains("word ")));
     assert_eq!(
         state_now.inputs,
         ["802-11-wireless-security.psk:\\040pa\\040ss\\\\word\\040\n"]
@@ -318,4 +324,19 @@ fn the_card_is_checked_first_and_an_idle_one_is_preferred() {
     state.lock().unwrap().devices = "wlan0:wifi:connected\nwlan1:wifi:disconnected\n";
     joiner.join("DIRECT-bx-ab3k", PASSWORD).unwrap();
     assert!(calls(&state, &["connection", "add"])[0].contains(&"wlan1".to_owned()));
+}
+
+#[test]
+fn what_iwd_remembers_of_a_boxcar_network_is_forgotten() {
+    let (mut joiner, state) = joiner();
+    joiner.join("DIRECT-bx-ab3k", PASSWORD).unwrap();
+    joiner.leave();
+    assert_eq!(
+        state.lock().unwrap().forgotten,
+        ["known-networks DIRECT-bx-ab3k forget"]
+    );
+    // Any other network the person knows is not ours to forget.
+    joiner.join(r"a:b\c", PASSWORD).unwrap();
+    joiner.leave();
+    assert_eq!(state.lock().unwrap().forgotten.len(), 1);
 }
