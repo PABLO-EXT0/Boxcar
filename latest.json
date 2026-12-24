@@ -1,0 +1,20 @@
+{
+  "version": "0.1.0",
+  "notes": "- Merge pull request #1 from PABLO-EXT0/claude/project-thread-93hr9v (033edc8)\n- fix: full netsh paths and rule replacement, check the deploy key first, print the APK certificate, update the docs (f230f82)\n- fix: the AppImage check only exists on Linux (ca05891)\n- fix: keep the train on a resumed receive and the load when both send at once (70910ea)\n- feat: in-app updates and a release workflow gated on the owner's approval (3651799)\n- feat: open the train screen, driven by the real engine, pairing and link (6e5f864)\n- feat: check and install what the app needs, and add the Windows firewall rule (a9909c8)\n- feat(hotspot): open ufw and firewalld ports only while the network is up (1315f6f)\n- docs: agents never approve a release (7a63d5b)\n- fix(hotspot): run the access point on an added interface iwd ignores (72c3d8b)",
+  "pub_date": "2026-12-24T00:12:47Z",
+  "platforms": {
+    "linux-x86_64": {
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.0/Boxcar_0.1.0_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmRCcEdEUHRFOTg3VzRCaE9oTmczMEx1aXpZYTdCNnY0c2Rqc3d2UkJSZUduOVpTWlREWWdhRXZLVWZHUGlUdkljcThvQ2lPWlZzUmR5RXFRa05LNGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDcxMTY2CWZpbGU6Qm94Y2FyXzAuMS4wX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC4xLjAKaDVmOGZsaGluUW8zcHl2c05jVmdmTXBTdlBieVgySHgxcjRDVFBkQW9tUUJqNTMweU1hOHVNd0Rjc0pod3hhYWxFaDEyd2xlM2tRSjlia0NtWXg0Q3c9PQo="
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.0/Boxcar_0.1.0_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmZpU2Z2eStaeEZIdzd5UVRmelJrM2pqbUx0blc1bEFqV1dIbS9RNjVFNmJpQlJhc1FFNWlZU2ZNLytsT3FCYW11VnNibzdaNzZCN2VCVDlERTZMcVFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDcxMTY2CWZpbGU6Qm94Y2FyXzAuMS4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMAprMzJhdlVNbzVHOEQzc2lFOFRHM05sWjh0akRNaGgySlVDK3ZZOUhRK3owUE00RXBRL01xMEtpTnliSkVWUk05blJQenRvWFB1d0tlM2hZRVY0NXRBUT09Cg=="
+    },
+    "android-aarch64": {
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.0/Boxcar-0.1.0-android-arm64.apk",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmJsc3VXRHFDOWM0RXdGSzVGUXZKSUUvbFFsakVMNVAvV2x0MVNERGJpcERHbXJwRCttb3dRSUFqZDNyOEMvc28zbEIzU0RwOUpLYitxblI0WDdXZGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDcxMTY3CWZpbGU6Qm94Y2FyLTAuMS4wLWFuZHJvaWQtYXJtNjQuYXBrCXZlcnNpb246MC4xLjAKSEJCQU5FazdUZitPQkxZcktZTkdCTUx0cnBxQ3lCM2ZmWkNIM3p6cUlsWmVvMFdsZkVBUkt6aCtOYnYyTnhhMnFRODB2MVFtNFRLaVJKT1Q4VzRnQ0E9PQo=",
+      "sha256": "0584f039e75978d85dd41ab47c2e4b93408af89f379f77db735b182ef93ea9bc"
+    }
+  }
+}
