@@ -7,7 +7,7 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <!-- --bg and --paper of src/styles.css -->
+    <!-- The bg and paper colours of src/styles.css. -->
     <color name="sea">#FF0E3342</color>
     <color name="paper">#FF15242B</color>
 </resources>
