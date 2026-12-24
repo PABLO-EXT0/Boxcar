@@ -27,3 +27,22 @@ The Android build needs JDK 17, the Android SDK and NDK 27, with `ANDROID_HOME` 
 ## License
 
 GPL-3.0-only
+
+## What it does on Windows, and uninstalling
+
+The installer adds a Windows Defender Firewall rule named "Boxcar", which lets the phone on your local network reach
+the app. Windows asks for administrator rights for that step. To uninstall, use Settings > Apps > Installed apps >
+Boxcar > Uninstall; it removes the rule too.
+
+## Code signing policy
+
+Windows releases are not signed yet. This project is applying to SignPath Foundation. Once accepted: free code
+signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+Author, reviewer and approver: [PABLO-EXT0](https://github.com/PABLO-EXT0)
+
+## Privacy
+
+Boxcar has no telemetry, no analytics, no server and no account. Files go directly between your computer and your
+phone, encrypted. The only internet use is checking GitHub for updates and downloading them: when you press Check for
+updates, or by itself if you turn that on.
