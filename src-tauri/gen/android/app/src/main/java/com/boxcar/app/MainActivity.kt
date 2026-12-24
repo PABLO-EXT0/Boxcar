@@ -12,13 +12,13 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 // The page's sea as it is drawn, and the paper of its bottom desk (src/styles.css).
-private val SKY = Color.parseColor("#44CBDE")
+private val SKY = Color.parseColor("#19374A")
 private val PAPER = Color.parseColor("#FFF8E8")
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
-    // the page is light in dark mode too, so the system's icons stay dark
-    val bars = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+    // the page is always dark, so the system's icons are always light
+    val bars = SystemBarStyle.dark(Color.TRANSPARENT)
     enableEdgeToEdge(bars, bars)
     super.onCreate(savedInstanceState)
     keepClearOfSystemBars()

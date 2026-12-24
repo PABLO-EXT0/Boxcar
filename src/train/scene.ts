@@ -25,9 +25,9 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   const S = (): Snapshot => backend.snapshot();
 
   const sc = new T.Scene(), cam = new T.PerspectiveCamera(20, 1, 1, 300);
-  sc.background = new T.Color("#35b8d4");
-  sc.add(new T.HemisphereLight("#ffffff", "#ffe9bd", 1.9));
-  const sun = new T.DirectionalLight("#fff1d8", 2.7);
+  sc.background = new T.Color("#0e3342");
+  sc.add(new T.HemisphereLight("#dfe8ff", "#8a7a58", 1.6));
+  const sun = new T.DirectionalLight("#fff1d8", 2.3);
   sun.position.set(-11, 20, 9);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -45,7 +45,7 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   };
   const cyl = (a: number, b: number, h: number, n = 24) => new T.CylinderGeometry(a, b, h, n),
     bx = (x: number, y: number, z: number, r = 0.05) => slab(x, y, z, r, Math.min(0.03, x / 4, y / 4));
-  const M = { grass: mat("#86c94f", { roughness: 1 }), sand: mat("#f6dda0", { roughness: 1 }), foam: new T.MeshBasicMaterial({ color: "#8fdcea" }), wood: mat("#d59a5b", { roughness: 0.8 }), wood2: mat("#b97a3f", { roughness: 0.8 }), rail: mat("#5b4a43", { roughness: 0.4 }), leaf: mat("#3f9d4b", { roughness: 0.9 }), leaf2: mat("#59b14a", { roughness: 0.9 }), white: mat("#fffaf0", { roughness: 0.35 }), coral: mat("#ff6b4a", { roughness: 0.35 }), dark: mat("#17303a", { roughness: 0.7 }), glow: new T.MeshBasicMaterial({ color: "#0d2028" }) };
+  const M = { grass: mat("#86c94f", { roughness: 1 }), sand: mat("#f6dda0", { roughness: 1 }), foam: new T.MeshBasicMaterial({ color: "#2c6274" }), wood: mat("#d59a5b", { roughness: 0.8 }), wood2: mat("#b97a3f", { roughness: 0.8 }), rail: mat("#5b4a43", { roughness: 0.4 }), leaf: mat("#3f9d4b", { roughness: 0.9 }), leaf2: mat("#59b14a", { roughness: 0.9 }), white: mat("#fffaf0", { roughness: 0.35 }), coral: mat("#ff6b4a", { roughness: 0.35 }), dark: mat("#17303a", { roughness: 0.7 }), glow: new T.MeshBasicMaterial({ color: "#0d2028" }) };
   let land = new T.Group(), curve: T.CatmullRomCurve3, len = 1;
   const ends = {} as Record<Side, End>;
   let L: Layout | undefined;
@@ -82,7 +82,7 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
     blob(p, 0.3, 0.35, M.sand, -0.55);
     blob(p, -0.12, 0.22, M.grass, -0.3);
   }
-  const sea = mesh(new T.PlaneGeometry(400, 400), mat("#35b8d4", { roughness: 0.9 }), sc, 0, -0.66, 0);
+  const sea = mesh(new T.PlaneGeometry(400, 400), mat("#03324a", { roughness: 1 }), sc, 0, -0.66, 0);
   sea.rotation.x = -Math.PI / 2;
   sea.castShadow = false;
 
