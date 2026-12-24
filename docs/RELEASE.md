@@ -36,8 +36,15 @@ Anyone who has it on a phone must **uninstall it once** before installing the
 signed APK; Android will not install one over the other. Updates from then on
 install over the top. Files already received stay in Download/Boxcar.
 
-The publish job prints the APK signing certificate's SHA-256 in its log and
-summary. Note it down after the first release.
+The APK signing certificate is pinned. `sign-release.sh` refuses to sign, and so
+nothing is published, unless the certificate's SHA-256 is:
+
+    56f725b5cc8966385fcaab6a627a7941656c42a3d57c03b292e4d2eff4866e7c
+
+That is the certificate of `boxcar-v0.1.0`. A refusal means the keystore secrets
+hold another key. Restore the original keystore: installed copies cannot update
+to an APK signed with a different one. The publish job prints the certificate in
+its log and summary.
 
 ## Updates in the app
 
