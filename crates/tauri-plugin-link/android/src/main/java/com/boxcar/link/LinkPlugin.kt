@@ -1,7 +1,9 @@
 package com.boxcar.link
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.MacAddress
@@ -31,6 +33,19 @@ private const val LOCAL_NETWORK = "localNetwork"
 private const val LOCAL_NETWORK_SDK = 37
 private const val DEFAULT_TIMEOUT_MS = 60_000
 
+// For hosting. Spelled out, so one list serves every Android version.
+private const val NEARBY_PERMISSION = "android.permission.NEARBY_WIFI_DEVICES"
+private const val NEARBY = "nearbyWifi"
+private const val LOCATION = "location"
+private const val NEARBY_SDK = 33
+
+@InvokeArg
+class HostArgs {
+    lateinit var ssid: String
+    lateinit var passphrase: String
+    var onEvent: Channel? = null
+}
+
 @InvokeArg
 class JoinArgs {
     lateinit var ssid: String
@@ -41,7 +56,8 @@ class JoinArgs {
 }
 
 /**
- * Joins the laptop's Wi-Fi network and ties this app's sockets to it.
+ * Joins the laptop's Wi-Fi network and ties this app's sockets to it, or has
+ * this phone host one instead ([Host]). Never both at once.
  *
  * One rule keeps traffic off other networks: once the app is tied to the link,
  * only `leave` unties it. A lost link leaves the app tied to a dead network.
@@ -49,7 +65,17 @@ class JoinArgs {
  * All state is touched on the main thread only.
  */
 @TauriPlugin(
-    permissions = [Permission(strings = [LOCAL_NETWORK_PERMISSION], alias = LOCAL_NETWORK)]
+    permissions = [
+        Permission(strings = [LOCAL_NETWORK_PERMISSION], alias = LOCAL_NETWORK),
+        Permission(strings = [NEARBY_PERMISSION], alias = NEARBY),
+        Permission(
+            strings = [
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ],
+            alias = LOCATION
+        ),
+    ]
 )
 class LinkPlugin(private val activity: Activity) : Plugin(activity) {
     /** One request to the system, from `join` until it is given up. */
@@ -65,6 +91,16 @@ class LinkPlugin(private val activity: Activity) : Plugin(activity) {
             as ConnectivityManager
     private var session: Session? = null
     private var events: Channel? = null
+    /** Whether the process is tied to a joined network, live or lost. */
+    private var tied = false
+    private var hostEvents: Channel? = null
+    private val host = Host(activity.applicationContext, main) { type, address ->
+        emitHost(type, address)
+    }
+    /** A `join` waiting for the hosted network to come down. */
+    private var waitingJoin: Invoke? = null
+    /** A `host` waiting for the person to answer the permission question. */
+    private var askingHost: Invoke? = null
 
     @Command
     fun join(invoke: Invoke) {
@@ -73,14 +109,14 @@ class LinkPlugin(private val activity: Activity) : Plugin(activity) {
         ) {
             requestPermissionForAlias(LOCAL_NETWORK, invoke, "localNetworkAnswered")
         } else {
-            main.post { connect(invoke) }
+            main.post { stopHostingThenConnect(invoke) }
         }
     }
 
     @PermissionCallback
     fun localNetworkAnswered(invoke: Invoke) {
         if (getPermissionState(LOCAL_NETWORK) == PermissionState.GRANTED) {
-            main.post { connect(invoke) }
+            main.post { stopHostingThenConnect(invoke) }
         } else {
             invoke.reject("Boxcar may not use the local network", "permission_denied")
         }
@@ -89,22 +125,155 @@ class LinkPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun leave(invoke: Invoke) {
         main.post {
-            end("cancelled", "leave was called")
-            connectivity.bindProcessToNetwork(null)
-            emit("left")
+            cancelWaitingJoin("leave was called")
+            leaveNow()
             invoke.resolve()
         }
     }
 
-    // Below Android 17 there is no such permission, so it counts as granted.
-    override fun getPermissionStates(): Map<String, PermissionState> =
-        if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK) super.getPermissionStates()
-        else mapOf(LOCAL_NETWORK to PermissionState.GRANTED)
+    private fun leaveNow() {
+        end("cancelled", "leave was called")
+        connectivity.bindProcessToNetwork(null)
+        tied = false
+        emit("left")
+    }
+
+    @Command
+    fun host(invoke: Invoke) {
+        main.post {
+            cancelAskingHost("another host replaced this one")
+            val missing = missingForHosting()
+            if (missing.isEmpty()) {
+                startHosting(invoke)
+            } else {
+                askingHost = invoke
+                requestPermissionForAliases(missing.toTypedArray(), invoke, "hostAnswered")
+            }
+        }
+    }
+
+    @PermissionCallback
+    fun hostAnswered(invoke: Invoke) {
+        main.post {
+            // Otherwise `unhost`, `join` or another `host` came first and rejected it.
+            if (askingHost !== invoke) return@post
+            askingHost = null
+            val missing = missingForHosting()
+            when {
+                missing.isEmpty() -> startHosting(invoke)
+                LOCATION in missing -> invoke.reject(
+                    "To make a network, Android needs Boxcar to have precise location. " +
+                        "Allow it in the app's settings, under Permissions.",
+                    "permission_denied"
+                )
+                else -> invoke.reject(
+                    "To make a network, allow Boxcar \"Nearby devices\" in the app's " +
+                        "settings, under Permissions.",
+                    "permission_denied"
+                )
+            }
+        }
+    }
+
+    @Command
+    fun unhost(invoke: Invoke) {
+        main.post {
+            cancelAskingHost("unhost was called")
+            host.stop("cancelled", "unhost was called") { removed ->
+                if (removed) {
+                    invoke.resolve()
+                } else {
+                    invoke.reject(
+                        "Could not stop the network. Turn Wi-Fi off to end it.",
+                        "remove_failed"
+                    )
+                }
+            }
+        }
+    }
+
+    /** The aliases still to be granted before this phone can host. */
+    private fun missingForHosting(): List<String> {
+        fun denied(permission: String) =
+            activity.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+
+        val missing = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= NEARBY_SDK) {
+            if (denied(NEARBY_PERMISSION)) missing.add(NEARBY)
+        } else if (denied(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            missing.add(LOCATION)
+        }
+        if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_SDK && denied(LOCAL_NETWORK_PERMISSION)) {
+            missing.add(LOCAL_NETWORK)
+        }
+        return missing
+    }
+
+    private fun startHosting(invoke: Invoke) {
+        val args: HostArgs
+        try {
+            args = invoke.parseArgs(HostArgs::class.java)
+        } catch (e: Exception) {
+            // Not the message: it could quote the passphrase.
+            invoke.reject("The network name or password is not valid", "invalid")
+            return
+        }
+        args.onEvent?.let { hostEvents = it }
+        cancelWaitingJoin("host was called")
+        host.start(args.ssid, args.passphrase, invoke) {
+            // Only now that hosting can go ahead: end a joined link.
+            if (session != null || tied) leaveNow()
+        }
+    }
+
+    private fun stopHostingThenConnect(invoke: Invoke) {
+        cancelAskingHost("join was called")
+        cancelWaitingJoin("another join replaced this one")
+        if (!host.active) {
+            host.clear()
+            connect(invoke)
+            return
+        }
+        waitingJoin = invoke
+        host.stop("cancelled", "join was called") {
+            if (waitingJoin === invoke) {
+                waitingJoin = null
+                connect(invoke)
+            }
+        }
+    }
+
+    private fun cancelWaitingJoin(reason: String) {
+        waitingJoin?.reject(reason, "cancelled")
+        waitingJoin = null
+    }
+
+    private fun cancelAskingHost(reason: String) {
+        askingHost?.reject(reason, "cancelled")
+        askingHost = null
+    }
+
+    // A permission that this Android version does not use counts as granted.
+    override fun getPermissionStates(): Map<String, PermissionState> {
+        val states = super.getPermissionStates().toMutableMap()
+        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_SDK) {
+            states[LOCAL_NETWORK] = PermissionState.GRANTED
+        }
+        if (Build.VERSION.SDK_INT < NEARBY_SDK) {
+            states[NEARBY] = PermissionState.GRANTED
+        } else {
+            states[LOCATION] = PermissionState.GRANTED
+        }
+        return states
+    }
 
     // The form without an argument spares this library a dependency on appcompat.
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onDestroy() {
         if (activity.isFinishing) {
+            cancelAskingHost("the app is closing")
+            cancelWaitingJoin("the app is closing")
+            host.destroy()
             end("cancelled", "the app is closing")
             connectivity.bindProcessToNetwork(null)
         }
@@ -161,7 +330,9 @@ class LinkPlugin(private val activity: Activity) : Plugin(activity) {
             if (session !== own) return
             own.network = network
             // Covers every socket opened from now on, Java's and Rust's alike.
-            if (!connectivity.bindProcessToNetwork(network)) {
+            if (connectivity.bindProcessToNetwork(network)) {
+                tied = true
+            } else {
                 end("bind_failed", "Could not tie the app to the network (is a VPN on?)")
             }
         }
@@ -226,5 +397,14 @@ class LinkPlugin(private val activity: Activity) : Plugin(activity) {
         }
         events?.send(event) // Rust
         trigger("state", event) // the interface
+    }
+
+    private fun emitHost(type: String, address: String? = null) {
+        val event = JSObject().apply {
+            put("type", type)
+            address?.let { put("info", JSObject().apply { put("address", it) }) }
+        }
+        hostEvents?.send(event) // Rust
+        trigger("host", event) // the interface
     }
 }

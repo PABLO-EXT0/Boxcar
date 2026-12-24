@@ -1,6 +1,7 @@
-//! The phone side of the link: joins the Wi-Fi network the laptop makes.
+//! The phone side of the link: joins the Wi-Fi network the laptop makes, or
+//! hosts one that another device joins.
 //!
-//! See the README. On computers there is nothing to join.
+//! See the README. On computers there is nothing to join or host here.
 
 use tauri::{
     plugin::{Builder, TauriPlugin},
@@ -9,6 +10,7 @@ use tauri::{
 
 mod commands;
 mod error;
+mod host;
 mod state;
 
 #[cfg(not(target_os = "android"))]
@@ -22,6 +24,7 @@ pub use desktop::Link;
 pub use mobile::Link;
 
 pub use error::Error;
+pub use host::{HostEvent, HostInfo, HostRequest, HostStatus};
 pub use state::{JoinRequest, LinkEvent, LinkInfo, Status};
 
 /// Reaches the plugin from an `AppHandle` or a window.
@@ -41,7 +44,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .invoke_handler(tauri::generate_handler![
             commands::join,
             commands::leave,
-            commands::status
+            commands::status,
+            commands::host,
+            commands::unhost,
+            commands::host_status
         ])
         .setup(|app, api| {
             #[cfg(target_os = "android")]
