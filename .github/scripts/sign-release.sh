@@ -34,11 +34,17 @@ trap 'rm -rf "$WORK"' EXIT
   --out "$WORK/signed.apk" \
   "$WORK/aligned.apk"
 rm "$WORK/release.jks"
-mv "$WORK/signed.apk" "$APK"
-"$TOOLS/apksigner" verify "$APK"
-# Public, and printed so that the certificate can be pinned after a release.
-CERT=$("$TOOLS/apksigner" verify --print-certs "$APK" | grep -F "certificate SHA-256 digest:")
+"$TOOLS/apksigner" verify "$WORK/signed.apk"
+# Android only installs an update signed with the certificate already on the
+# phone, so any other one is refused. This is the certificate of boxcar-v0.1.0.
+PIN=56f725b5cc8966385fcaab6a627a7941656c42a3d57c03b292e4d2eff4866e7c
+CERT=$("$TOOLS/apksigner" verify --print-certs "$WORK/signed.apk" | grep -F "certificate SHA-256 digest:")
 echo "$CERT"
+if [ "$(sed 's/.*digest: *//' <<<"$CERT" | sort -u)" != "$PIN" ]; then
+  echo "Refusing to sign: the APK certificate is not the pinned $PIN" >&2
+  exit 1
+fi
+mv "$WORK/signed.apk" "$APK"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   printf 'APK signing certificate:\n\n    %s\n' "$CERT" >>"$GITHUB_STEP_SUMMARY"
 fi
