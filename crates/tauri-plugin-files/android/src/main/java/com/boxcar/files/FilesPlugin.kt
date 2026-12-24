@@ -3,6 +3,9 @@ package com.boxcar.files
 import android.Manifest
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -63,7 +66,20 @@ class InstallArgs {
     lateinit var path: String
 }
 
+@InvokeArg
+class ShelfArgs {
+    lateinit var at: String
+    var sent: Boolean = false
+    var folder: Boolean = false
+}
+
+@InvokeArg
+class CheckArgs {
+    var items: Array<ShelfArgs> = arrayOf()
+}
+
 private const val APP_FOLDER = "Boxcar"
+private const val APK = "application/vnd.android.package-archive"
 
 @TauriPlugin(
     permissions = [
@@ -395,6 +411,133 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
             result
         }
     }
+
+    // The shelf
+
+    /** Keeps read access to a picked file for after a restart, where Android allows. */
+    @Command
+    fun keepAccess(invoke: Invoke) {
+        val args = invoke.parseArgs(IdArgs::class.java)
+        background(invoke) {
+            val kept = try {
+                resolver.takePersistableUriPermission(
+                    Uri.parse(args.id), Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                true
+            } catch (e: SecurityException) {
+                false
+            }
+            JSObject().apply { put("kept", kept) }
+        }
+    }
+
+    @Command
+    fun check(invoke: Invoke) {
+        val args = invoke.parseArgs(CheckArgs::class.java)
+        background(invoke) {
+            val items = JSArray()
+            for (item in args.items) {
+                val there = try {
+                    if (item.folder) folderThere(item.at) else find(item)?.let { readable(it) } == true
+                } catch (e: Exception) {
+                    false
+                }
+                items.put(JSObject().apply {
+                    put("there", there)
+                    put("open", there && !item.folder)
+                })
+            }
+            JSObject().apply { put("items", items) }
+        }
+    }
+
+    /**
+     * Hands a file to whatever app opens its kind, with leave to read that one
+     * file. An APK goes to Android's installer, where the user decides.
+     */
+    @Command
+    fun openItem(invoke: Invoke) {
+        val item = invoke.parseArgs(ShelfArgs::class.java)
+        background(invoke) {
+            val uri = find(item)?.takeIf { readable(it) }
+                ?: throw IllegalStateException("That file is not there any more.")
+            val name = if (item.sent) displayName(uri) else item.at.substringAfterLast('/')
+            val extension = name.substringAfterLast('.', "").lowercase()
+            val mime = if (extension == "apk") APK else
+                MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    ?: resolver.getType(uri) ?: "*/*"
+            if (mime == APK && !activity.packageManager.canRequestPackageInstalls()) {
+                activity.startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${activity.packageName}")
+                    )
+                )
+                throw IllegalStateException("Allow installs from Boxcar, then press Open again.")
+            }
+            try {
+                activity.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, mime)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                )
+            } catch (e: ActivityNotFoundException) {
+                throw IllegalStateException("No app on this phone opens this kind of file.")
+            }
+            JSObject()
+        }
+    }
+
+    @Command
+    fun showDownloads(invoke: Invoke) {
+        try {
+            activity.startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+            invoke.resolve()
+        } catch (e: ActivityNotFoundException) {
+            invoke.reject("Open the Files app: received files are in Download/Boxcar.")
+        }
+    }
+
+    private val downloads get() =
+        MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+    private fun received(folders: String) =
+        "${Environment.DIRECTORY_DOWNLOADS}/$APP_FOLDER/$folders"
+
+    /** A sent item's own address, or the received file of that path. */
+    private fun find(item: ShelfArgs): Uri? {
+        if (item.sent) return Uri.parse(item.at).takeIf { it.scheme == "content" }
+        val slash = item.at.lastIndexOf('/')
+        val folders = if (slash < 0) "" else item.at.substring(0, slash + 1)
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND " +
+            "${MediaStore.MediaColumns.DISPLAY_NAME} = ?"
+        val values = arrayOf(received(folders), item.at.substring(slash + 1))
+        return resolver.query(
+            downloads, arrayOf(MediaStore.MediaColumns._ID), selection, values, null
+        )?.use {
+            if (it.moveToFirst()) ContentUris.withAppendedId(downloads, it.getLong(0)) else null
+        }
+    }
+
+    private fun folderThere(name: String): Boolean {
+        val escaped = received("$name/")
+            .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return resolver.query(
+            downloads,
+            arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? ESCAPE '\\'",
+            arrayOf("$escaped%"),
+            null,
+        )?.use { it.moveToFirst() } == true
+    }
+
+    private fun readable(uri: Uri): Boolean =
+        resolver.openFileDescriptor(uri, "r")?.use { true } == true
+
+    private fun displayName(uri: Uri): String =
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: ""
 
     // Keeping the transfer alive
 

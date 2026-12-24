@@ -11,13 +11,14 @@ use boxcar_engine::StdStore;
 use boxcar_hotspot::join::{Joined, Joiner};
 use boxcar_hotspot::Hotspot;
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{DeviceKind, Network, Platform, Redial, Screen, Side};
+use boxcar_screen::{DeviceKind, Entry, Network, Platform, Redial, Screen, Side};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_files::{FilesExt, Picked};
 use tokio::net::{TcpSocket, TcpStream};
 
-use crate::bridge::{add_picked, Details, Device, Task};
+use crate::bridge::{add_picked, Details, Device, Status, Task};
+use crate::reveal;
 
 /// The join to another device's network, shared with the redial.
 #[derive(Default)]
@@ -134,7 +135,8 @@ pub fn platform(app: &AppHandle) -> Result<(Platform, Computer), Box<dyn std::er
         me: Side::Pc,
         kind: DeviceKind::Computer,
         settings: Some(data.join("settings.json")),
-        can_open: true,
+        history: Some(data.join("history.json")),
+        keep: Arc::new(|key, up| key.ancestors().nth(up)?.to_str().map(str::to_owned)),
         identity: Store::open(data.join("identity.json"), "Computer")?,
         source: store.clone(),
         sink: store,
@@ -323,24 +325,19 @@ impl Device for Computer {
         })
     }
 
-    fn open(&self, folder: &str) -> Result<(), String> {
-        let inside = self.downloads.join(folder);
-        // The name may have been changed to suit this system.
-        let shown = if folder.is_empty() || !inside.is_dir() {
-            &self.downloads
-        } else {
-            &inside
-        };
-        let program = if cfg!(windows) {
-            "explorer"
-        } else {
-            "xdg-open"
-        };
-        std::process::Command::new(program)
-            .arg(shown)
-            .spawn()
-            .map(drop)
-            .map_err(|e| format!("The folder could not be opened ({e})."))
+    fn status(&self, entries: &[Entry]) -> Vec<Status> {
+        entries
+            .iter()
+            .map(|e| reveal::status(&self.downloads, e))
+            .collect()
+    }
+
+    fn open(&self, entry: &Entry) -> Result<(), String> {
+        reveal::open(&self.downloads, entry)
+    }
+
+    fn show(&self, entry: &Entry) -> Result<(), String> {
+        reveal::show(&self.downloads, entry)
     }
 }
 

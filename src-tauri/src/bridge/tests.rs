@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use boxcar_engine::StdStore;
 use boxcar_pairing::Store;
-use boxcar_screen::{Platform, Screen, Side};
+use boxcar_screen::{Entry, Platform, Screen, Side};
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_files::{Picked, PickedFile};
 use tokio::net::TcpStream;
 
-use super::{Details, Device, Task};
+use super::{Details, Device, Status, Task};
 
 /// Stands in for the pickers and the Wi-Fi: folders from disk, loopback.
 struct Loopback {
@@ -79,7 +79,15 @@ impl Device for Loopback {
         })
     }
 
-    fn open(&self, _folder: &str) -> Result<(), String> {
+    fn status(&self, entries: &[Entry]) -> Vec<Status> {
+        entries.iter().map(|_| Status::default()).collect()
+    }
+
+    fn open(&self, _entry: &Entry) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn show(&self, _entry: &Entry) -> Result<(), String> {
         Ok(())
     }
 }

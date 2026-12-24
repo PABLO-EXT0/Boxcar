@@ -135,9 +135,9 @@ impl History {
 /// The other device chose the name, so anything that could run is left out:
 /// programs, scripts, launchers, web pages, and office files that hold macros.
 const OPENABLE: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif", "dng", "mp4",
-    "mkv", "mov", "avi", "webm", "m4v", "3gp", "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac",
-    "pdf", "txt", "md", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif", "dng",
+    "mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp", "mp3", "m4a", "flac", "wav", "ogg", "opus",
+    "aac", "pdf", "txt", "md", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
 ];
 
 /// Whether a file of this name may be opened. `executable` is whether the
@@ -218,13 +218,7 @@ mod tests {
 
     #[test]
     fn only_documents_and_media_open() {
-        for name in [
-            "a.jpg",
-            "A.PDF",
-            "song.flac",
-            "x.tar.txt",
-            "Report 2.docx",
-        ] {
+        for name in ["a.jpg", "A.PDF", "song.flac", "x.tar.txt", "Report 2.docx"] {
             assert!(openable(name, false), "{name}");
         }
         for name in [

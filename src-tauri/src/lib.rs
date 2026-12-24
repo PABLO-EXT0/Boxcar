@@ -13,6 +13,8 @@ mod bridge;
 mod computer;
 #[cfg(mobile)]
 mod phone;
+#[cfg(desktop)]
+mod reveal;
 mod setup;
 mod update;
 

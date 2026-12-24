@@ -15,6 +15,7 @@ use tauri::{
 
 use crate::{
     safe_dirs, safe_name, Error, NewFile, PendingFile, PhoneState, Picked, Result, SavedFile,
+    ShelfItem, ShelfState,
 };
 
 const PLUGIN_IDENTIFIER: &str = "com.boxcar.files";
@@ -42,6 +43,16 @@ struct Opened {
 #[derive(Deserialize)]
 struct Install {
     started: bool,
+}
+
+#[derive(Deserialize)]
+struct Kept {
+    kept: bool,
+}
+
+#[derive(Deserialize)]
+struct Checked {
+    items: Vec<ShelfState>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +87,27 @@ impl<R: Runtime> Files<R> {
         Ok(self
             .call::<Install>("installApk", json!({ "path": path }))?
             .started)
+    }
+
+    /// Asks Android to let the app read a picked file after a restart.
+    pub fn keep_access(&self, uri: &str) -> Result<bool> {
+        Ok(self.call::<Kept>("keepAccess", json!({ "id": uri }))?.kept)
+    }
+
+    /// Which shelf items are still there, in the same order.
+    pub fn check(&self, items: &[ShelfItem]) -> Result<Vec<ShelfState>> {
+        Ok(self
+            .call::<Checked>("check", json!({ "items": items }))?
+            .items)
+    }
+
+    /// Opens a file in whatever app handles it; an APK in the installer.
+    pub fn open_item(&self, item: &ShelfItem) -> Result<()> {
+        self.run("openItem", json!(item))
+    }
+
+    pub fn show_downloads(&self) -> Result<()> {
+        self.run("showDownloads", json!({}))
     }
 
     /// Opens the system picker and waits for the user.

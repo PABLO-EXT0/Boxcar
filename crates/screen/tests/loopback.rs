@@ -355,7 +355,10 @@ async fn both_shelves_list_what_arrived_and_keep_it() {
     assert_eq!(sent.len(), 2);
     for entry in &sent {
         assert!(entry.sent);
-        assert_eq!(Path::new(entry.at.as_deref().unwrap()), root.join(&entry.name));
+        assert_eq!(
+            Path::new(entry.at.as_deref().unwrap()),
+            root.join(&entry.name)
+        );
     }
 
     // Removing leaves the file, and a new start reads the list back.

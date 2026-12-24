@@ -11,13 +11,13 @@ use std::time::Duration;
 
 use boxcar_engine::{PartFile, PartId, Sink, Source, SourceFile, StdStore};
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{DeviceKind, Network, Platform, Power, Redial, Screen, Side};
+use boxcar_screen::{DeviceKind, Entry, Keep, Network, Platform, Power, Redial, Screen, Side};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_files::{Destination, FilesExt, NewFile, Picked as FilePicked};
-use tauri_plugin_link::{HostEvent, HostRequest, JoinRequest, LinkExt, LinkInfo, Status};
+use tauri_plugin_files::{Destination, FilesExt, NewFile, Picked as FilePicked, ShelfItem};
+use tauri_plugin_link::{HostEvent, HostRequest, JoinRequest, LinkExt, LinkInfo, Status as LinkStatus};
 use tokio::net::{TcpSocket, TcpStream};
 
-use crate::bridge::{Details, Device, Task};
+use crate::bridge::{Details, Device, Status, Task};
 
 /// The network last joined, to join it again after a drop. Kept in memory only.
 #[derive(Clone, Default)]
@@ -96,7 +96,12 @@ impl Downloads {
         if saved.is_err() {
             let _ = files.discard(&pending.id);
         }
-        Ok(saved?.name)
+        let saved = saved?;
+        // The name with its folders below Download/Boxcar, as they were used.
+        Ok(match saved.location.strip_prefix("Download/Boxcar/") {
+            Some(folders) => format!("{folders}/{}", saved.name),
+            None => saved.name,
+        })
     }
 }
 
@@ -114,7 +119,8 @@ pub fn platform(app: &AppHandle) -> Result<(Platform, Phone), Box<dyn std::error
         me: Side::Phone,
         kind: DeviceKind::Phone,
         settings: Some(data.join("settings.json")),
-        can_open: false,
+        history: Some(data.join("history.json")),
+        keep: keep(app.clone()),
         identity: Store::open(data.join("identity.json"), "Phone")?,
         source: Arc::new(Sources(app.clone())),
         sink: Arc::new(Downloads {
@@ -132,6 +138,18 @@ pub fn platform(app: &AppHandle) -> Result<(Platform, Phone), Box<dyn std::error
     };
     watch_hosting(app);
     Ok((platform, Phone(app.clone())))
+}
+
+/// A sent file can be opened again only if Android lets the app keep reading
+/// it. A sent folder cannot be shown from here at all.
+fn keep(app: AppHandle) -> Keep {
+    Arc::new(move |key, up| {
+        let uri = key.to_str().filter(|_| up == 0)?;
+        app.files()
+            .keep_access(uri)
+            .unwrap_or(false)
+            .then(|| uri.to_owned())
+    })
 }
 
 /// One thread makes the calls, so that they arrive in order: the files plugin
@@ -175,7 +193,7 @@ fn redial(app: AppHandle, joined: Joined) -> Redial {
 /// What Android says about a drop that just happened.
 fn note(app: &AppHandle) -> Option<String> {
     let mut parts = Vec::new();
-    if app.link().status() == Status::Lost {
+    if app.link().status() == LinkStatus::Lost {
         parts.push("Android ended the Wi-Fi connection".to_owned());
     }
     if let Ok(phone) = app.files().phone_state() {
@@ -392,7 +410,64 @@ impl Device for Phone {
         })
     }
 
-    fn open(&self, _: &str) -> Result<(), String> {
-        Err("Open the Files app: received files are in Download/Boxcar.".into())
+    fn status(&self, entries: &[Entry]) -> Vec<Status> {
+        let items: Vec<ShelfItem> = entries.iter().filter_map(|e| item(e)).collect();
+        let mut checked = self.0.files().check(&items).unwrap_or_default().into_iter();
+        entries
+            .iter()
+            .map(|e| {
+                if e.at.is_none() {
+                    return match (e.sent, e.folder) {
+                        (true, true) => Status {
+                            note: Some(
+                                "A folder you sent is not opened from here. It is in the Files app."
+                                    .into(),
+                            ),
+                            ..Status::default()
+                        },
+                        (true, false) => Status {
+                            note: Some(
+                                "Android did not let Boxcar keep access to this file.".into(),
+                            ),
+                            ..Status::default()
+                        },
+                        _ => Status::gone(false),
+                    };
+                }
+                match checked.next() {
+                    Some(c) if c.there => Status {
+                        there: true,
+                        // A folder is seen through the Downloads view.
+                        open: c.open && !e.folder,
+                        show: !e.sent,
+                        note: None,
+                    },
+                    _ if e.sent => Status {
+                        note: Some("No longer there, or Android took back access to it.".into()),
+                        ..Status::default()
+                    },
+                    _ => Status::gone(true),
+                }
+            })
+            .collect()
     }
+
+    fn open(&self, entry: &Entry) -> Result<(), String> {
+        let item = item(entry)
+            .filter(|i| !i.folder)
+            .ok_or("That cannot be opened from here.")?;
+        self.0.files().open_item(&item).map_err(|e| e.to_string())
+    }
+
+    fn show(&self, _: &Entry) -> Result<(), String> {
+        self.0.files().show_downloads().map_err(|e| e.to_string())
+    }
+}
+
+fn item(entry: &Entry) -> Option<ShelfItem> {
+    Some(ShelfItem {
+        at: entry.at.clone()?,
+        sent: entry.sent,
+        folder: entry.folder,
+    })
 }
