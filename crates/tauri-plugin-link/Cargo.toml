@@ -1,6 +1,6 @@
 [package]
 name = "tauri-plugin-link"
-description = "The phone joins the laptop's Wi-Fi network (Android)."
+description = "The phone joins the laptop's Wi-Fi network, or hosts one (Android)."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

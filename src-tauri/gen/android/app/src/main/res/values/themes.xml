@@ -1,6 +1,10 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme. -->
-    <style name="Theme.boxcar" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Customize your theme here. -->
+    <!-- Boxcar has only a dark look, whatever the phone is set to. -->
+    <style name="Theme.boxcar" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/sea</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/paper</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/sea</item>
     </style>
 </resources>

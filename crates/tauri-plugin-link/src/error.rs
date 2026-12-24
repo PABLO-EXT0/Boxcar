@@ -2,8 +2,11 @@ use serde::{ser::SerializeStruct, Serialize, Serializer};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("joining a network is only possible on Android")]
+    #[error("joining or hosting a network is only possible on Android")]
     Unsupported,
+    /// A network name or password this plugin will not host.
+    #[error("{0}")]
+    Invalid(&'static str),
     /// Android turned the request down. See the README for the codes.
     #[error("{message}")]
     Refused { code: String, message: String },
@@ -19,6 +22,7 @@ impl Error {
     pub fn code(&self) -> &str {
         match self {
             Error::Unsupported => "unsupported",
+            Error::Invalid(_) => "invalid",
             Error::Refused { code, .. } => code,
             Error::NotJoined => "not_joined",
             Error::Bind(_) => "bind_failed",

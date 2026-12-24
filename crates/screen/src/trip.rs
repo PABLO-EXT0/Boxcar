@@ -2,10 +2,12 @@
 //! and the files behind them. No networking here.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use boxcar_engine::{Job, NewFile};
 use serde::Serialize;
+
+use crate::{DeviceKind, Entry};
 
 /// Folders over this many files are bundled, several files to a piece.
 const MAX_PIECES: usize = 90;
@@ -39,7 +41,7 @@ impl Side {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Photo,
@@ -50,7 +52,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    fn of(name: &str) -> Kind {
+    pub(crate) fn of(name: &str) -> Kind {
         let ext = name.rsplit_once('.').map_or("", |(_, e)| e);
         match ext.to_ascii_lowercase().as_str() {
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "bmp" | "tif" | "tiff"
@@ -83,6 +85,8 @@ pub(crate) struct File {
     /// Taken off, or did not arrive.
     pub gone: bool,
     pub failed: bool,
+    /// Received: the name it was saved under, below the received folder.
+    pub saved: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -166,6 +170,7 @@ impl Cargo {
                 done: false,
                 gone: false,
                 failed: false,
+                saved: None,
             }));
             let all: Vec<usize> = (start..self.files.len()).collect();
             let pieces = all
@@ -257,6 +262,7 @@ impl Cargo {
                     done: false,
                     gone: false,
                     failed: false,
+                    saved: None,
                 }
             })
             .collect();
@@ -485,6 +491,68 @@ impl Trip {
     pub fn running(&self) -> bool {
         matches!(self.run, Run::Go | Run::Pause)
     }
+}
+
+/// The shelf entries for what of a trip has arrived: each loose file, and each
+/// folder as one. With each, the picked file it stands for and how many folders
+/// above that file it is.
+pub(crate) fn shelved(trip: &Trip, with: DeviceKind) -> (Vec<Entry>, Vec<(PathBuf, usize)>) {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let entry = |key: String, name: String, kind, at: Option<String>| Entry {
+        id: 0,
+        key: format!("{}/{key}", trip.transfer),
+        name,
+        kind,
+        folder: false,
+        files: 1,
+        bytes: 0,
+        time,
+        sent: trip.sending,
+        with,
+        at,
+    };
+    let (mut entries, mut keys) = (Vec::new(), Vec::new());
+    for lot in &trip.cargo.lots {
+        let done: Vec<usize> = lot
+            .pieces
+            .iter()
+            .flat_map(|p| &p.files)
+            .copied()
+            .filter(|&i| trip.cargo.files[i].done)
+            .collect();
+        let Some(&first) = done.first() else {
+            continue;
+        };
+        if let Some(top) = trip.cargo.files[first].pick.dirs.first() {
+            // The folder may have been saved under another name.
+            let used = done
+                .iter()
+                .find_map(|&i| trip.cargo.files[i].saved.as_deref())
+                .and_then(|s| s.split_once('/'))
+                .map(|(top, _)| top.to_owned());
+            let name = used.clone().unwrap_or_else(|| top.clone());
+            let mut folder = entry(format!("folder{}", lot.index), name, lot.kind, used);
+            folder.folder = true;
+            folder.files = done.len();
+            folder.bytes = done.iter().map(|&i| trip.cargo.files[i].size).sum();
+            entries.push(folder);
+            let pick = &trip.cargo.files[first].pick;
+            keys.push((pick.key.clone(), pick.dirs.len()));
+        } else {
+            for i in done {
+                let file = &trip.cargo.files[i];
+                let name = file.saved.clone().unwrap_or_else(|| file.pick.name.clone());
+                let kind = Kind::of(&name);
+                let mut one = entry(i.to_string(), name, kind, file.saved.clone());
+                one.bytes = file.size;
+                entries.push(one);
+                keys.push((file.pick.key.clone(), 0));
+            }
+        }
+    }
+    (entries, keys)
 }
 
 #[derive(Clone, Debug, Serialize)]

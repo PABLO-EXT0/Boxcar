@@ -105,7 +105,7 @@ mod device {
     const LINK: Wanted = Wanted {
         alias: "localNetwork",
         since: 37,
-        what: "Permission to reach your computer over its Wi-Fi network. Android calls this \"local network\" or \"Nearby devices\"; without it nothing can be sent",
+        what: "Permission to reach the other device over Wi-Fi. Android calls this \"local network\" or \"Nearby devices\"; without it nothing can be sent",
     };
     const FILES: Wanted = Wanted {
         alias: "notifications",

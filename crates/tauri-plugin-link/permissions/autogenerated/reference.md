@@ -1,12 +1,15 @@
 ## Default Permission
 
-Join and leave the laptop's network, and hear what happens to the link.
+Join or host the direct link, and hear what happens to it.
 
 #### This default permission set includes the following:
 
 - `allow-join`
 - `allow-leave`
 - `allow-status`
+- `allow-host`
+- `allow-unhost`
+- `allow-host-status`
 - `allow-register-listener`
 - `allow-remove-listener`
 - `allow-check-permissions`
@@ -43,6 +46,58 @@ Enables the check_permissions command without any pre-configured scope.
 <td>
 
 Denies the check_permissions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:allow-host`
+
+</td>
+<td>
+
+Enables the host command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:deny-host`
+
+</td>
+<td>
+
+Denies the host command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:allow-host-status`
+
+</td>
+<td>
+
+Enables the host_status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:deny-host-status`
+
+</td>
+<td>
+
+Denies the host_status command without any pre-configured scope.
 
 </td>
 </tr>
@@ -199,6 +254,32 @@ Enables the status command without any pre-configured scope.
 <td>
 
 Denies the status command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:allow-unhost`
+
+</td>
+<td>
+
+Enables the unhost command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:deny-unhost`
+
+</td>
+<td>
+
+Denies the unhost command without any pre-configured scope.
 
 </td>
 </tr>

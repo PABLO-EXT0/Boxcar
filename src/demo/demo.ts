@@ -1,5 +1,5 @@
 /** A pretend transfer with made-up folders, ported from the mockup. Dev flag only; nothing is sent. */
-import type { Backend, Kind, Lot, Piece, Side, Snapshot } from "../backend/types";
+import type { Backend, DeviceKind, Kind, Lot, Piece, ShelfRow, Side, Snapshot } from "../backend/types";
 import { busy, here, other, pieces, totals } from "../model";
 
 const MB = 1e6,
@@ -20,7 +20,28 @@ const MORE: Record<Side, Spec[]> = {
   phone: [["Whole camera roll", "photo", 980, 2, 8, "PXL_11", ".jpg"], ["Recordings", "song", 9, 12, 60, "Recording ", ".m4a"], ["Scans", "doc", 18, 1, 6, "Scan ", ".pdf"], ["Screen videos", "video", 5, 120, 480, "Screen video ", ".mp4"]],
 };
 
+/**
+ * Which devices the demo pretends to be, from the address:
+ * `?device=phone&peer=phone&role=join&link=off`. By default a laptop hosting a
+ * phone, connected.
+ */
+function pretend() {
+  const q = new URLSearchParams(globalThis.location?.search ?? "");
+  const kind = (v: string | null, or: DeviceKind): DeviceKind => (v === "phone" || v === "computer" ? v : or);
+  const mine = kind(q.get("device"), "computer"),
+    theirs = kind(q.get("peer"), mine === "computer" ? "phone" : "computer"),
+    me: Side = q.get("role") === "join" ? "phone" : "pc";
+  const devices: Record<Side, DeviceKind> = me === "pc" ? { pc: mine, phone: theirs } : { pc: theirs, phone: mine };
+  const name = (side: Side) => {
+    const word = devices[side] === "phone" ? "phone" : "laptop";
+    if (devices.pc !== devices.phone) return word[0].toUpperCase() + word.slice(1);
+    return `${side === me ? "This" : "Other"} ${word}`;
+  };
+  return { me, devices, names: { pc: name("pc"), phone: name("phone") }, link: q.get("link") === "off" ? ("off" as const) : ("on" as const) };
+}
+
 export function demoBackend(): Backend {
+  const as = pretend();
   let seed = 7,
     uid = 0;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -48,11 +69,13 @@ export function demoBackend(): Backend {
   for (const side of ["pc", "phone"] as const) FOLDERS[side].forEach((f, i) => out[side].push(build(f, i)));
 
   const s: Snapshot = {
-    from: "pc",
+    from: as.me,
+    me: as.me,
+    devices: as.devices,
     run: "idle",
-    link: "on",
-    names: { pc: "Laptop", phone: "My phone" },
-    lots: out.pc,
+    link: as.link,
+    names: as.names,
+    lots: out[as.me],
     speed: 68 * MB,
     internetBytes: 0,
     free: { pc: 212 * GB, phone: 61 * GB },
@@ -60,8 +83,22 @@ export function demoBackend(): Backend {
     settings: { same: "both", ask: false, speed: "full" },
     band: "5 GHz",
     problem: null,
-    pairing: { code: "DEMO 42" },
+    pairing: null,
   };
+  const past = Math.floor(Date.now() / 1000);
+  const theirs = as.devices[other(as.me)];
+  let rowId = 0;
+  const row = (name: string, kind: Kind, files: number, bytes: number, ago: number, more: Partial<ShelfRow> = {}): ShelfRow => ({
+    id: ++rowId, name, kind, folder: files > 1, files, bytes, time: past - ago, sent: false, with: theirs,
+    there: true, open: true, show: true, note: null, ...more,
+  });
+  let shelf = [
+    row("Trip photos", "photo", 84, 540 * MB, 600),
+    row("boarding pass.pdf", "doc", 1, 0.4 * MB, 3600, { sent: true }),
+    row("Harbour film.mkv", "video", 1, 4200 * MB, 90000, { there: false, open: false, show: false, note: "No longer there: moved, renamed or deleted." }),
+    row("setup.exe", "zip", 1, 64 * MB, 95000, { open: false, note: "Not opened from here, to be safe." }),
+    row("A very long name that somebody gave a recording of the whole meeting.m4a", "song", 1, 58 * MB, 400000, { sent: true, show: false }),
+  ];
   const suggest = () => (s.suggestions = MORE[s.from].map(([name, kind, files]) => ({ id: name, name, kind, files })));
   suggest();
   const setLots = (l: Lot[]) => (s.lots = out[s.from] = l);
@@ -91,6 +128,12 @@ export function demoBackend(): Backend {
         bytes: l.pieces.reduce((a, p) => a + p.bytes, 0),
       })),
     });
+    shelf = [
+      ...s.lots.map((l) =>
+        row(l.name, l.kind, l.pieces.reduce((a, p) => a + p.files, 0), l.pieces.reduce((a, p) => a + p.bytes, 0), 0, { time: Math.floor(Date.now() / 1000), sent: s.from === s.me }),
+      ),
+      ...shelf,
+    ];
     s.run = "done";
   }
   function add(lot: Lot) {
@@ -212,17 +255,31 @@ export function demoBackend(): Backend {
       fresh();
       emit();
     },
+    async host() {
+      const phone = s.devices![s.me!] === "phone";
+      s.network = { name: phone ? "DIRECT-bx-4kqw" : "Boxcar-kqw4", password: "h7mn2xpd", radio: null, warning: null };
+      s.pairing = { code: "482913" };
+      emit();
+    },
     async connect() {
       s.link = "on";
       emit();
     },
     async disconnect() {
       s.link = "off";
+      s.network = null;
+      s.pairing = null;
       emit();
     },
-    async open(id) {
-      const l = s.arrived.flatMap((a) => a.lots).find((l) => l.id === id);
-      throw new Error(`The app would open the folder "${l?.name ?? id}"`);
+    shelf: async () => shelf,
+    async shelfOpen(id) {
+      throw new Error(`The app would open "${shelf.find((r) => r.id === id)?.name}"`);
+    },
+    async shelfShow(id) {
+      throw new Error(`The app would show "${shelf.find((r) => r.id === id)?.name}" in its folder`);
+    },
+    async shelfRemove(id) {
+      shelf = shelf.filter((r) => r.id !== id);
     },
     async setSetting(key, value) {
       s.settings = { ...s.settings, [key]: value };

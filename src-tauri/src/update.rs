@@ -130,7 +130,7 @@ fn verify(
 }
 
 fn link_up(view: &View) -> bool {
-    view.network.is_some() || view.reconnecting || view.link != Link::Off
+    view.network.is_some() || view.joined || view.reconnecting || view.link != Link::Off
 }
 
 /// Runs `work`, giving it up as soon as the Boxcar link comes up.

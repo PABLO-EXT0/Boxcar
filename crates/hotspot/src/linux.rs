@@ -227,7 +227,7 @@ fn answer(helper: &mut dyn Helper, timeout: Duration) -> Reply {
     }
 }
 
-fn is_interface_name(name: &str) -> bool {
+pub(crate) fn is_interface_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use boxcar_engine::StdStore;
 use boxcar_pairing::Store;
-use boxcar_screen::{Chosen, Link, Platform, Run, Screen, Side, View};
+use boxcar_screen::{Chosen, DeviceKind, Link, Platform, Run, Screen, Side, View};
 use tokio::net::TcpStream;
 
 fn device(dir: &Path, me: Side) -> Arc<Screen> {
@@ -18,12 +18,18 @@ fn device(dir: &Path, me: Side) -> Arc<Screen> {
     fs::create_dir_all(dir).unwrap();
     Screen::new(Platform {
         me,
+        kind: if me == Side::Pc {
+            boxcar_screen::DeviceKind::Computer
+        } else {
+            boxcar_screen::DeviceKind::Phone
+        },
         identity: Store::open(dir.join("identity.json"), name).unwrap(),
         source: store.clone(),
         sink: store,
         folder: "received".into(),
         settings: Some(dir.join("settings.json")),
-        can_open: false,
+        history: Some(dir.join("history.json")),
+        keep: Arc::new(|key, up| key.ancestors().nth(up)?.to_str().map(str::to_owned)),
         awake: Box::new(|_| {}),
         redial: None,
         note: Arc::new(|| None),
@@ -281,4 +287,85 @@ async fn a_2_gb_file_arrives_and_matches() {
     let into = p.tmp.path().join("phone/received");
     send(&p.laptop, &p.phone, &root, &["big.bin"], &into).await;
     println!("{}", p.laptop.view().outcome.unwrap().detail);
+}
+
+/// Roles are chosen at run time: the same two screens swap host and joiner, and
+/// each knows what the other is.
+#[tokio::test(flavor = "multi_thread")]
+async fn roles_swap_and_two_phones_are_told_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Two phones; the first hosts, then the second does.
+    let a = device(&tmp.path().join("a"), Side::Phone);
+    let b = device(&tmp.path().join("b"), Side::Phone);
+    let before = a.view();
+    assert_eq!((before.names.phone, before.names.pc), ("Phone", "Laptop"));
+    for (host, joiner) in [(&a, &b), (&b, &a)] {
+        let address = host.listen("127.0.0.1:0".parse().unwrap()).await.unwrap();
+        let code = host.view().pairing.expect("a code is shown").code;
+        join(joiner, address, &code).await.unwrap();
+        until(host, |v| v.link == Link::On).await;
+        let (h, j) = (host.view(), joiner.view());
+        assert_eq!((h.me, j.me), (Side::Pc, Side::Phone));
+        assert_eq!((h.names.pc, h.names.phone), ("This phone", "Other phone"));
+        assert_eq!((j.names.phone, j.names.pc), ("This phone", "Other phone"));
+        assert_eq!(
+            (h.devices.pc, h.devices.phone),
+            (DeviceKind::Phone, DeviceKind::Phone)
+        );
+        host.disconnect().await;
+        joiner.disconnect().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn both_shelves_list_what_arrived_and_keep_it() {
+    let p = pair().await;
+    let root = p.tmp.path().join("outbox");
+    make_file(&root.join("Trip/a.jpg"), 3000);
+    make_file(&root.join("Trip/deep/b.jpg"), 5000);
+    make_file(&root.join("note.txt"), 10);
+    let into = p.tmp.path().join("phone/received");
+    let files = ["Trip/a.jpg", "Trip/deep/b.jpg", "note.txt"];
+    send(&p.laptop, &p.phone, &root, &files, &into).await;
+
+    let got = p.phone.shelf();
+    let mut rows: Vec<_> = got
+        .iter()
+        .map(|e| (e.name.as_str(), e.folder, e.files, e.bytes, e.sent))
+        .collect();
+    rows.sort();
+    assert_eq!(
+        rows,
+        [
+            ("Trip", true, 2, 8000, false),
+            ("note.txt", false, 1, 10, false)
+        ]
+    );
+    for entry in &got {
+        assert!(into.join(entry.at.as_deref().unwrap()).exists());
+    }
+    // The sender finds where its own are a moment later.
+    for _ in 0..500 {
+        if p.laptop.shelf().iter().all(|e| e.at.is_some()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let sent = p.laptop.shelf();
+    assert_eq!(sent.len(), 2);
+    for entry in &sent {
+        assert!(entry.sent);
+        assert_eq!(
+            Path::new(entry.at.as_deref().unwrap()),
+            root.join(&entry.name)
+        );
+    }
+
+    // Removing leaves the file, and a new start reads the list back.
+    let note = got.iter().find(|e| !e.folder).unwrap();
+    p.phone.shelf_remove(note.id);
+    assert!(into.join("note.txt").exists());
+    let again = device(&p.tmp.path().join("phone"), Side::Phone);
+    assert_eq!(again.shelf().len(), 1);
+    assert_eq!(again.shelf()[0].name, "Trip");
 }

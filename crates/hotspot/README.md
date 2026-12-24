@@ -1,13 +1,13 @@
 # boxcar-hotspot
 
-The computer's own Wi-Fi network, which the phone joins. Linux and Windows 10/11; other systems get `Error::Unsupported`.
+The computer's own Wi-Fi network, which the phone joins, and joining another device's. Linux and Windows 10/11; other systems get `Error::Unsupported`.
 
 ## API
 
 ```rust
 let network = boxcar_hotspot::Hotspot.start()?; // Network
 network.credentials.ssid;        // "Boxcar-xxxx"
-network.credentials.passphrase;  // 16 characters, new on every start; `Debug` hides it
+network.credentials.passphrase;  // 8 characters, new on every start; `Debug` hides it
 network.address;                 // this computer's Ipv4Addr on the network
 boxcar_hotspot::Hotspot.lost();  // true once, if it went down by itself
 boxcar_hotspot::Hotspot.stop()?;
@@ -52,10 +52,30 @@ A Wi-Fi Direct autonomous group owner with legacy settings, as in Microsoft's [w
 
 **How the phone gets an address.** Microsoft's sample and API pages do not say. A [third-party project tested on real hardware](https://github.com/ConorTttttt/holochain-wifi-direct-demo) found that Windows is `192.168.137.1/24` and serves DHCP itself (the client got `192.168.137.24`). This crate waits for `192.168.137.1` to appear and returns `NoAddress` if it does not. It refuses (`SharingIsOn`) if that address exists beforehand, which means Mobile hotspot or connection sharing is on.
 
+## Joining another device's network
+
+```rust
+let joiner = boxcar_hotspot::join::Joiner::default(); // Send + Sync
+let joined = joiner.join(name, password)?; // blocks; joined.local, joined.host
+joiner.lost();      // true once, if the link went
+joiner.is_joined();
+joiner.leave();     // also on drop
+boxcar_hotspot::join::cleanup_stale(); // when the app starts
+```
+
+`host` is the network's DHCP server, else its gateway, else `.1`. A name is 1 to 32 bytes with no control characters and no leading hyphen; a password is 8 to 63 printable ASCII characters. The network is never made the way to the internet, and nothing about it is saved. The password is never in a process's arguments.
+
+**Linux** (no root): a NetworkManager profile `boxcar-join` with `save no`, no autoconnect, no default route and none of the offered routes or name servers. The password goes to `nmcli` on stdin. Leaving deletes the profile and asks for the card's earlier connection again. With the `iwd` backend, iwd itself writes the password of a joined network under `/var/lib/iwd`; on leaving, `iwctl` is asked to forget a `Boxcar-` or `DIRECT-bx-` network. After a crash that file can remain.
+
+**Windows**: `WlanConnect` with a temporary profile, which Windows does not save. There is no scan and no question about the current connection (both need location permission on Windows 11 24H2); the result comes from notifications. Only a connection made here is disconnected.
+
+A computer with one Wi-Fi card cannot keep its usual Wi-Fi while joined, and should not join while it is making its own network.
+
 ## Not tested on real hardware
 
 Tests fake `nmcli`, `nft`, `hostapd`, `iw`, `ip`, `dnsmasq` and Windows. The Linux helper was also run in a virtual machine with the real programs (NetworkManager 1.46, iwd 2.14, hostapd 2.10) on virtual radios (`mac80211_hwsim`): the access point came up on channel 36 at 80 MHz, a second radio joined with WMM, got an address and could not reach past the computer, and the card went back to its earlier network after `stop`, after the app went away, after the helper was killed and after `hostapd` died. Virtual radios say nothing about speed or a real driver. In particular:
 
+- Joining: all of it. Tests use a fake NetworkManager and a fake Windows; `src/join/windows/native.rs` is only type-checked.
 - Linux: any real Wi-Fi card (whether its driver accepts the added interface and 80 MHz), the speed, a real Android phone joining, suspend, and NetworkManager's own hotspot path on real hardware.
 - Windows: everything in `src/windows/winrt.rs` (only type-checked), the phone getting an address, what `is_up` reports after sleep or a driver reset.
 

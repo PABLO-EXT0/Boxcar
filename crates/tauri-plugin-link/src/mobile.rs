@@ -7,7 +7,10 @@ use tauri::{
     Runtime,
 };
 
-use crate::{state::Tracker, Error, JoinRequest, LinkEvent, LinkInfo, Status};
+use crate::{
+    host::HostTracker, state::Tracker, Error, HostEvent, HostInfo, HostRequest, HostStatus,
+    JoinRequest, LinkEvent, LinkInfo, Status,
+};
 
 const PLUGIN_IDENTIFIER: &str = "com.boxcar.link";
 
@@ -23,6 +26,9 @@ pub struct Link<R: Runtime> {
     tracker: Tracker,
     /// Kotlin reports every change here.
     events: Channel<serde_json::Value>,
+    hosting: HostTracker,
+    /// The same, for the network this phone hosts.
+    host_events: Channel<serde_json::Value>,
 }
 
 pub(crate) fn init<R: Runtime, C: DeserializeOwned>(
@@ -35,10 +41,18 @@ pub(crate) fn init<R: Runtime, C: DeserializeOwned>(
         sink.apply(body.deserialize::<LinkEvent>()?);
         Ok(())
     });
+    let hosting = HostTracker::default();
+    let sink = hosting.clone();
+    let host_events = Channel::new(move |body| {
+        sink.apply(body.deserialize::<HostEvent>()?);
+        Ok(())
+    });
     Ok(Link {
         plugin,
         tracker,
         events,
+        hosting,
+        host_events,
     })
 }
 
@@ -47,6 +61,14 @@ pub(crate) fn init<R: Runtime, C: DeserializeOwned>(
 struct JoinArgs<'a> {
     #[serde(flatten)]
     request: JoinRequest,
+    on_event: &'a Channel<serde_json::Value>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HostArgs<'a> {
+    #[serde(flatten)]
+    request: HostRequest,
     on_event: &'a Channel<serde_json::Value>,
 }
 
@@ -82,6 +104,42 @@ impl<R: Runtime> Link<R> {
     /// must not block: pass the event on and return.
     pub fn on_event(&self, listener: impl Fn(&LinkEvent) + Send + Sync + 'static) {
         self.tracker.listen(listener);
+    }
+
+    /// Makes a network that others can join, and returns once it exists and
+    /// this phone has its address on it. It gives them no internet. A joined
+    /// link is left first. Android may ask the person first, so call it with
+    /// the app on screen.
+    ///
+    /// Do not use `bind_socket` here: bind the listener to the address.
+    pub async fn host(&self, request: HostRequest) -> Result<HostInfo, Error> {
+        request.validate()?;
+        let args = HostArgs {
+            request,
+            on_event: &self.host_events,
+        };
+        self.plugin
+            .run_mobile_plugin_async("host", args)
+            .await
+            .map_err(refusal)
+    }
+
+    /// Removes the hosted network.
+    pub async fn unhost(&self) -> Result<(), Error> {
+        self.plugin
+            .run_mobile_plugin_async::<serde_json::Value>("unhost", ())
+            .await
+            .map(drop)
+            .map_err(refusal)
+    }
+
+    pub fn host_status(&self) -> HostStatus {
+        self.hosting.status()
+    }
+
+    /// Like [`on_event`](Self::on_event), for the hosted network.
+    pub fn on_host_event(&self, listener: impl Fn(&HostEvent) + Send + Sync + 'static) {
+        self.hosting.listen(listener);
     }
 
     /// Ties one socket to the link, and fails if there is none. Call it before

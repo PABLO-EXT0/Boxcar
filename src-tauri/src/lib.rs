@@ -13,6 +13,8 @@ mod bridge;
 mod computer;
 #[cfg(mobile)]
 mod phone;
+#[cfg(desktop)]
+mod reveal;
 mod setup;
 mod update;
 
@@ -72,6 +74,12 @@ pub fn run() {
                 app(invoke)
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Boxcar");
+        .build(tauri::generate_context!())
+        .expect("error while running Boxcar")
+        .run(|_app, _event| {
+            #[cfg(desktop)]
+            if let tauri::RunEvent::Exit = _event {
+                computer::closing(_app);
+            }
+        });
 }

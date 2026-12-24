@@ -1,6 +1,6 @@
 [package]
 name = "boxcar-hotspot"
-description = "The laptop's own Wi-Fi network (Linux and Windows)."
+description = "Making and joining Boxcar's temporary Wi-Fi (Linux and Windows)."
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -19,4 +19,9 @@ windows = { version = "0.62", features = [
     "Networking_Connectivity",
     "Security_Credentials",
     "Foundation_Collections",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
 ] }

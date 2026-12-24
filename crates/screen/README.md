@@ -6,10 +6,13 @@ sending first, carrying on after a drop. The app's commands in
 `src-tauri/src/bridge.rs` call straight into `Screen`, and `Screen::view` is
 the `Snapshot` of `src/backend/types.ts`.
 
-The computer calls `listen`, the phone calls `connect` with the 6-digit code (or
-an empty code once paired). Either side then calls `add` and `start`.
+The device hosting the network calls `listen` (with its address on that network
+only), the one joining calls `connect` with the 6-digit code (or an empty code
+once paired). Either kind of device can do either. `Side` is the role: `pc` hosts,
+`phone` joins; `View::devices` says what each one is. Either side then calls `add`
+and `start`.
 
-After a drop the phone uses `Platform::redial` to get the link back, waiting
+After a drop the joiner uses `Platform::redial` to get the link back, waiting
 longer between each of 10 tries, and an unfinished trip carries on.
 `Platform::awake` says how awake the device must stay.
 

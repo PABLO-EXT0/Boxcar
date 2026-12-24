@@ -36,9 +36,13 @@ export function noBackend(): Backend {
       listeners.forEach((f) => f());
     },
     clear: notYet,
+    host: notYet,
     connect: notYet,
     disconnect: notYet,
-    open: notYet,
+    shelf: async () => [],
+    shelfOpen: notYet,
+    shelfShow: notYet,
+    shelfRemove: notYet,
     setSetting: notYet,
   };
 }

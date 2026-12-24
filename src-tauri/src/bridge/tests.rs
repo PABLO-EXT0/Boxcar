@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use boxcar_engine::StdStore;
 use boxcar_pairing::Store;
-use boxcar_screen::{Platform, Screen, Side};
+use boxcar_screen::{Entry, Platform, Screen, Side};
 use serde_json::{json, Value};
 use tauri::test::{mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY};
 use tauri::{Manager, WebviewWindow};
 use tauri_plugin_files::{Picked, PickedFile};
 use tokio::net::TcpStream;
 
-use super::{Details, Device, Task};
+use super::{Details, Device, Status, Task};
 
 /// Stands in for the pickers and the Wi-Fi: folders from disk, loopback.
 struct Loopback {
@@ -53,21 +53,22 @@ impl Device for Loopback {
         Ok(Picked { files, skipped: 0 })
     }
 
-    fn connect(&self, screen: Arc<Screen>, details: Option<Details>) -> Task {
+    fn host(&self, screen: Arc<Screen>) -> Task {
         let address = self.address.clone();
         Box::pin(async move {
-            match details {
-                None => {
-                    let local = screen.listen("127.0.0.1:0".parse().unwrap()).await?;
-                    *address.lock().unwrap() = Some(local);
-                    Ok(())
-                }
-                Some(details) => {
-                    let to = address.lock().unwrap().ok_or("not listening")?;
-                    let socket = TcpStream::connect(to).await.map_err(|e| e.to_string())?;
-                    screen.connect(socket, &details.code).await
-                }
-            }
+            let local = screen.listen("127.0.0.1:0".parse().unwrap()).await?;
+            *address.lock().unwrap() = Some(local);
+            Ok(())
+        })
+    }
+
+    fn join(&self, screen: Arc<Screen>, details: Option<Details>) -> Task {
+        let address = self.address.clone();
+        Box::pin(async move {
+            let details = details.ok_or("no details")?;
+            let to = address.lock().unwrap().ok_or("not listening")?;
+            let socket = TcpStream::connect(to).await.map_err(|e| e.to_string())?;
+            screen.connect(socket, &details.code).await
         })
     }
 
@@ -78,7 +79,15 @@ impl Device for Loopback {
         })
     }
 
-    fn open(&self, _folder: &str) -> Result<(), String> {
+    fn status(&self, entries: &[Entry]) -> Vec<Status> {
+        entries.iter().map(|_| Status::default()).collect()
+    }
+
+    fn open(&self, _entry: &Entry) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn show(&self, _entry: &Entry) -> Result<(), String> {
         Ok(())
     }
 }
@@ -96,12 +105,18 @@ impl App {
         fs::create_dir_all(dir).unwrap();
         let screen = Screen::new(Platform {
             me,
+            kind: if me == Side::Pc {
+                boxcar_screen::DeviceKind::Computer
+            } else {
+                boxcar_screen::DeviceKind::Phone
+            },
             identity: Store::open(dir.join("identity.json"), "x").unwrap(),
             source: store.clone(),
             sink: store,
             folder: "received".into(),
             settings: None,
-            can_open: false,
+            history: Some(dir.join("history.json")),
+            keep: Arc::new(|key, up| key.ancestors().nth(up)?.to_str().map(str::to_owned)),
             awake: Box::new(|_| {}),
             redial: None,
             note: Arc::new(|| None),
@@ -182,7 +197,7 @@ async fn folders_go_both_ways_through_the_commands() {
     let laptop = App::new(&tmp.path().join("laptop"), Side::Pc, Arc::clone(&address));
     let phone = App::new(&tmp.path().join("phone"), Side::Phone, address);
 
-    laptop.call("bridge_connect", json!({})).await.unwrap();
+    laptop.call("bridge_host", json!({})).await.unwrap();
     let view = laptop.call("bridge_view", json!({})).await.unwrap();
     let code = view["pairing"]["code"].as_str().unwrap().to_owned();
     phone

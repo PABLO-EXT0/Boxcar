@@ -1,10 +1,12 @@
-//! The laptop's own Wi-Fi network, which the phone joins. Computers only.
+//! The laptop's own Wi-Fi network, which the phone joins, and ([`join`])
+//! joining another device's. Computers only.
 //!
 //! The network never carries internet traffic. See `README.md` for how each
 //! system does it.
 
 use std::{fmt, net::Ipv4Addr, sync::Mutex};
 
+pub mod join;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux;
 pub mod setup;
@@ -94,7 +96,7 @@ pub enum Band {
 pub enum Error {
     #[error("this computer's system cannot make its own Wi-Fi network")]
     Unsupported,
-    #[error("NetworkManager is not installed or not running, and it is needed to make the Wi-Fi network")]
+    #[error("NetworkManager is not installed or not running, and Boxcar needs it for Wi-Fi")]
     NoNetworkManager,
     #[error("this computer has no Wi-Fi card that can be used")]
     NoWifi,
@@ -122,6 +124,20 @@ pub enum Error {
     SharingIsOn,
     #[error("the network may not have stopped; turning Wi-Fi off and on will end it")]
     StopFailed,
+    #[error("that Wi-Fi network was not found; check the name, and that the other device is still showing it and is close by")]
+    NoSuchNetwork,
+    #[error("the other device did not accept the password; check it and try again")]
+    WrongPassword,
+    #[error("that cannot be a Wi-Fi network name; check what you typed")]
+    BadName,
+    #[error("a Wi-Fi password is 8 to 63 characters, using only plain letters, numbers and signs")]
+    BadPassword,
+    #[error("this computer could not join that Wi-Fi network; try again")]
+    JoinFailed,
+    #[error("this computer's settings do not let you join that Wi-Fi network (permission denied)")]
+    JoinNotAllowed,
+    #[error("this computer joined the Wi-Fi network but got no address on it, so it left again")]
+    NoJoinAddress,
 }
 
 #[cfg(target_os = "linux")]
@@ -180,16 +196,28 @@ impl Hotspot {
     }
 }
 
-/// A new network name and passphrase from the system's random numbers.
+/// A new network name and passphrase from the system's random numbers. Short
+/// enough to type as one key: the four characters ending the name, then the
+/// eight of the passphrase. The first of the four is a letter; a phone's starts
+/// with a digit, which tells a joiner which of the two names to look for.
 #[cfg(any(target_os = "linux", windows, test))]
 fn new_credentials() -> Result<Credentials, Error> {
     // 32 symbols with no look-alikes, so every byte maps to one without bias.
     const SYMBOLS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
-    let mut bytes = [0u8; 20];
+    const LETTERS: usize = 24;
+    let mut bytes = [0u8; 12];
     getrandom::fill(&mut bytes).map_err(|_| Error::StartFailed)?;
+    // Not every byte maps to a letter without bias, so draw again if need be.
+    while usize::from(bytes[0]) >= 256 - 256 % LETTERS {
+        getrandom::fill(&mut bytes[..1]).map_err(|_| Error::StartFailed)?;
+    }
     let text: String = bytes
         .iter()
-        .map(|b| SYMBOLS[usize::from(b % 32)] as char)
+        .enumerate()
+        .map(|(i, &b)| {
+            let among = if i == 0 { LETTERS } else { SYMBOLS.len() };
+            SYMBOLS[usize::from(b) % among] as char
+        })
         .collect();
     Ok(Credentials {
         ssid: format!("Boxcar-{}", &text[..4]),
@@ -205,8 +233,10 @@ mod tests {
     fn credentials_are_fresh_and_fit_wpa2() {
         let (a, b) = (new_credentials().unwrap(), new_credentials().unwrap());
         assert_ne!(a.passphrase, b.passphrase);
-        assert_eq!(a.passphrase.len(), 16);
-        assert!(a.ssid.len() <= 32 && a.ssid.starts_with("Boxcar-"));
+        assert_eq!(a.passphrase.len(), 8);
+        let tag = a.ssid.strip_prefix("Boxcar-").unwrap();
+        assert_eq!(tag.len(), 4);
+        assert!(tag.starts_with(|c: char| c.is_ascii_lowercase()));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 /** The island, the two devices, the drawbridges and the train. Ported from the mockup's train.js. */
 import * as T from "three";
-import type { Backend, Piece, Side, Snapshot } from "../backend/types";
-import { here, hash, other, progress, totals } from "../model";
+import type { Backend, DeviceKind, Piece, Side, Snapshot } from "../backend/types";
+import { here, hash, kindOf, other, progress, totals } from "../model";
 import type { UI } from "../ui/ui";
 import { type Car, type Wagons, KIND_COLOR } from "../wagons";
 import { GEO, dropSkins, frame, skins, slab } from "./art";
@@ -25,9 +25,9 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   const S = (): Snapshot => backend.snapshot();
 
   const sc = new T.Scene(), cam = new T.PerspectiveCamera(20, 1, 1, 300);
-  sc.background = new T.Color("#35b8d4");
-  sc.add(new T.HemisphereLight("#ffffff", "#ffe9bd", 1.9));
-  const sun = new T.DirectionalLight("#fff1d8", 2.7);
+  sc.background = new T.Color("#0e3342");
+  sc.add(new T.HemisphereLight("#dfe8ff", "#8a7a58", 1.6));
+  const sun = new T.DirectionalLight("#fff1d8", 2.3);
   sun.position.set(-11, 20, 9);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -45,7 +45,7 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   };
   const cyl = (a: number, b: number, h: number, n = 24) => new T.CylinderGeometry(a, b, h, n),
     bx = (x: number, y: number, z: number, r = 0.05) => slab(x, y, z, r, Math.min(0.03, x / 4, y / 4));
-  const M = { grass: mat("#86c94f", { roughness: 1 }), sand: mat("#f6dda0", { roughness: 1 }), foam: new T.MeshBasicMaterial({ color: "#8fdcea" }), wood: mat("#d59a5b", { roughness: 0.8 }), wood2: mat("#b97a3f", { roughness: 0.8 }), rail: mat("#5b4a43", { roughness: 0.4 }), leaf: mat("#3f9d4b", { roughness: 0.9 }), leaf2: mat("#59b14a", { roughness: 0.9 }), white: mat("#fffaf0", { roughness: 0.35 }), coral: mat("#ff6b4a", { roughness: 0.35 }), dark: mat("#17303a", { roughness: 0.7 }), glow: new T.MeshBasicMaterial({ color: "#0d2028" }) };
+  const M = { grass: mat("#86c94f", { roughness: 1 }), sand: mat("#f6dda0", { roughness: 1 }), foam: new T.MeshBasicMaterial({ color: "#2c6274" }), wood: mat("#d59a5b", { roughness: 0.8 }), wood2: mat("#b97a3f", { roughness: 0.8 }), rail: mat("#5b4a43", { roughness: 0.4 }), leaf: mat("#3f9d4b", { roughness: 0.9 }), leaf2: mat("#59b14a", { roughness: 0.9 }), white: mat("#fffaf0", { roughness: 0.35 }), coral: mat("#ff6b4a", { roughness: 0.35 }), dark: mat("#17303a", { roughness: 0.7 }), glow: new T.MeshBasicMaterial({ color: "#0d2028" }) };
   let land = new T.Group(), curve: T.CatmullRomCurve3, len = 1;
   const ends = {} as Record<Side, End>;
   let L: Layout | undefined;
@@ -82,14 +82,19 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
     blob(p, 0.3, 0.35, M.sand, -0.55);
     blob(p, -0.12, 0.22, M.grass, -0.3);
   }
-  const sea = mesh(new T.PlaneGeometry(400, 400), mat("#35b8d4", { roughness: 0.9 }), sc, 0, -0.66, 0);
+  const sea = mesh(new T.PlaneGeometry(400, 400), mat("#03324a", { roughness: 1 }), sc, 0, -0.66, 0);
   sea.rotation.x = -Math.PI / 2;
   sea.castShadow = false;
 
-  const GATE = 1.95, wide = { pc: 4.6, phone: 2.7 }, tall = { pc: 3.1, phone: 4.7 };
+  // a laptop and a phone have the same shape whichever role they are in
+  const GATE = 1.95, wide = { computer: 4.6, phone: 2.7 }, tall = { computer: 3.1, phone: 4.7 };
+  const kind = (k: Side): DeviceKind => kindOf(S(), k);
+  let built = ""; // the pair the island was made for
+  const pair = () => `${kind("pc")} ${kind("phone")}`;
   // stands behind the track end, with a tunnel in its screen. dir points out of the screen
   function device(k: Side, x: number, z: number, dir: T.Vector3) {
-    const g = new T.Group(), w = wide[k], h = tall[k], m = k === "pc" ? M.white : M.coral, d = 0.5;
+    const laptop = kind(k) === "computer";
+    const g = new T.Group(), w = wide[kind(k)], h = tall[kind(k)], m = laptop ? M.white : M.coral, d = 0.5;
     land.add(g);
     g.position.set(x, 0, z);
     g.rotation.y = Math.atan2(dir.x, dir.z);
@@ -99,20 +104,20 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
       s.moveTo(-o, lift); s.lineTo(-a + r, lift); s.absarc(-a + r, lift + r, r, -Math.PI / 2, -Math.PI, true); s.lineTo(-a, H - r); s.absarc(-a + r, H - r, r, Math.PI, Math.PI / 2, true); s.lineTo(a - r, H); s.absarc(a - r, H - r, r, Math.PI / 2, 0, true); s.lineTo(a, lift + r); s.absarc(a - r, lift + r, r, 0, -Math.PI / 2, true); s.lineTo(o, lift); s.lineTo(o, top - o); s.absarc(0, top - o, o, 0, Math.PI, false); s.lineTo(-o, lift);
       return s;
     };
-    mesh(new T.ExtrudeGeometry(hole(w, h, 0, k === "pc" ? 0.24 : 0.42), { depth: d, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 3, curveSegments: 14 }), m, g, 0, 0, -d);
+    mesh(new T.ExtrudeGeometry(hole(w, h, 0, laptop ? 0.24 : 0.42), { depth: d, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 3, curveSegments: 14 }), m, g, 0, 0, -d);
     const c = document.createElement("canvas");
     c.width = 512;
     c.height = Math.round((512 * (h - 0.36)) / (w - 0.36));
     const tx = new T.CanvasTexture(c);
     tx.colorSpace = T.SRGBColorSpace;
     tx.anisotropy = 4;
-    const sg = new T.ShapeGeometry(hole(w - 0.36, h - 0.18, 0.01, k === "pc" ? 0.12 : 0.28), 14), p = sg.attributes.position, u = sg.attributes.uv;
+    const sg = new T.ShapeGeometry(hole(w - 0.36, h - 0.18, 0.01, laptop ? 0.12 : 0.28), 14), p = sg.attributes.position, u = sg.attributes.uv;
     for (let i = 0; i < p.count; i++) u.setXY(i, p.getX(i) / (w - 0.36) + 0.5, p.getY(i) / (h - 0.18));
     mesh(sg, new T.MeshBasicMaterial({ map: tx }), g, 0, 0, 0.062).castShadow = false;
     mesh(new T.PlaneGeometry(w - 0.6, h - 0.6), M.glow, g, 0, h / 2, -d - 0.06).castShadow = false;
     mesh(new T.TorusGeometry(o + 0.02, 0.07, 10, 40, Math.PI), m, g, 0, top - o, 0.07);
     for (const s of [-1, 1]) mesh(cyl(0.07, 0.07, top - o, 12), m, g, s * (o + 0.02), (top - o) / 2, 0.07);
-    if (k === "pc") {
+    if (laptop) {
       const deckL = mesh(bx(w + 0.1, 0.16, 1.0, 0.08), m, g, 0, 0.02, 0.55);
       deckL.scale.x = (w / 2 - o - 0.12) / (w + 0.1);
       deckL.position.x = -(w / 2 + o + 0.02) / 2;
@@ -128,11 +133,12 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
     const e = ends[k];
     if (!e) return;
     const s = S(), g = e.c.getContext("2d")!, t = totals(s), W = e.c.width, H = e.c.height;
-    g.fillStyle = k === "pc" ? "#1f5f78" : "#24506b"; g.fillRect(0, 0, W, H);
-    g.fillStyle = k === "pc" ? "#2b7690" : "#30647f"; g.beginPath(); g.arc(W * 0.8, H * 0.2, W * 0.34, 0, 7); g.fill();
+    const laptop = kind(k) === "computer";
+    g.fillStyle = laptop ? "#1f5f78" : "#24506b"; g.fillRect(0, 0, W, H);
+    g.fillStyle = laptop ? "#2b7690" : "#30647f"; g.beginPath(); g.arc(W * 0.8, H * 0.2, W * 0.34, 0, 7); g.fill();
     const src = k === s.from, n = src ? t.leftN : t.gotN;
     g.fillStyle = "#fff8e8"; g.textAlign = "center";
-    const big = k === "pc" ? 84 : 138, y = k === "pc" ? 64 : 220; // the laptop's label must clear the tunnel
+    const big = laptop ? 76 : 138, y = laptop ? 58 : 220; // the laptop's label must clear the tunnel
     g.font = `400 ${big}px Paytone`; g.fillText(n.toLocaleString("en"), W / 2, y);
     g.font = `700 ${big * 0.44}px Figtree`; g.fillText(src ? "to go" : s.link === "on" ? "arrived" : s.link === "lost" ? "link lost" : "not connected", W / 2, y + big * 0.54);
     e.tx.needsUpdate = true;
@@ -159,6 +165,7 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
 
   const planes = [new T.Plane(), new T.Plane()];
   function terrain(l: Layout) {
+    built = pair();
     for (const e of Object.values(ends)) e.tx.dispose();
     free3d(land);
     sc.remove(land);
@@ -182,8 +189,11 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
     };
     l.a = find(pc);
     l.b = find(fo);
-    isle(ring(pc.x, pc.z - 0.35, ph ? 1.75 : 2.1, ph ? 1.35 : 1.45));
-    isle(ring(fo.x, fo.z - 0.35, ph ? 1.5 : 1.8, 1.05));
+    // each island fits what stands on it
+    for (const [k, at] of [["pc", pc], ["phone", fo]] as const) {
+      const laptop = kind(k) === "computer";
+      isle(ring(at.x, at.z - 0.35, laptop ? (ph ? 1.75 : 2.1) : ph ? 1.5 : 1.8, laptop ? (ph ? 1.35 : 1.45) : 1.05));
+    }
     const z0 = pc.z + dp.z * (near + long);
     isle(ph ? [[-4.6, z0 + 0.3], [-4.4, 3.4], [-2.6, 5.7], [0.4, 6.2], [3.3, 5.5], [4.7, 3], [4.7, z0 + 0.3], [3, z0 + 0.02], [0.3, z0 + 0.7], [-2.7, z0 + 0.02]] : [[-9.2, z0 + 0.9], [-8.9, 3.4], [-6.2, 5.2], [-2.5, 5.5], [1, 4.9], [4, 5.4], [7.5, 5], [9.3, 3], [9.2, z0 + 0.6], [7.6, z0 + 0.05], [4.6, -0.9], [1.2, -2.6], [-2.4, -2.4], [-5, -0.8], [-7.2, z0 + 0.05]]);
     device("pc", pc.x, pc.z, dp);
@@ -392,6 +402,11 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   let seen: { from: Side; run: string; got: number } | undefined;
   function update() {
     const s = S(), got = totals(s).gotN;
+    // the other device turned out to be a different kind
+    if (L && built !== pair()) {
+      terrain(L);
+      aim(yaw);
+    }
     if (seen && seen.from !== s.from) {
       uncouple();
       if (L) head = L.a - 1.5;
@@ -464,8 +479,13 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   let aimed = 0;
   function aim(turn: number) {
     const { W, H, phone: ph } = L!;
+    // the top corner of each device, and as far out as the wider ones reach
+    const h = (k: Side) => tall[kind(k)] + 0.2,
+      out = (k: Side) => Math.max(0, wide[kind(k)] - wide[k === "pc" ? "computer" : "phone"]) / 2,
+      l = out("pc"),
+      r = out("phone");
     const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z),
-      pts = ph ? [V(-5.2, 0, -5.6), V(4.9, 0, -5.6), V(3, 4.9, -5.6), V(-2.7, 3, -5.6), V(-4.8, 0, 4.4), V(4.9, 0, 4.4), V(0.4, 0, 6.6)] : [V(-12.6, 0, -2.6), V(12, 0, -2.6), V(9.6, 4.9, -2.6), V(-9.4, 3.3, -2.8), V(-6.4, 0, 5.8), V(6.6, 0, 5.8)];
+      pts = ph ? [V(-5.2 - l, 0, -5.6), V(4.9 + r, 0, -5.6), V(3 + r, h("phone"), -5.6), V(-2.7 - l, h("pc") - 0.3, -5.6), V(-4.8, 0, 4.4), V(4.9, 0, 4.4), V(0.4, 0, 6.6)] : [V(-12.6, 0, -2.6), V(12 + r, 0, -2.6), V(9.6 + r, h("phone"), -2.6), V(-9.4, h("pc"), -2.8), V(-6.4, 0, 5.8), V(6.6, 0, 5.8)];
     if (ph) {
       // the outer corners only matter once turned; they grow out of the middle, so the view at rest is unchanged
       const t = Math.min(1, Math.abs(turn) / 0.12),

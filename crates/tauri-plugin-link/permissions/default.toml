@@ -1,11 +1,14 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Join and leave the laptop's network, and hear what happens to the link."
+description = "Join or host the direct link, and hear what happens to it."
 permissions = [
   "allow-join",
   "allow-leave",
   "allow-status",
+  "allow-host",
+  "allow-unhost",
+  "allow-host-status",
   "allow-register-listener",
   "allow-remove-listener",
   "allow-check-permissions",

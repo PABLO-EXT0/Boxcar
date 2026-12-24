@@ -6,4 +6,23 @@
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- Android 17 (target SDK 37): needed to talk to the laptop at all. Asked for at runtime. -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <!-- Hosting a network with Wi-Fi Direct. The permissions below are asked for only then. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <!-- Android 13 and later. Never used to learn where the phone is. -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <!-- Up to Android 12L, Wi-Fi Direct asks for location instead. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
+        android:maxSdkVersion="32" />
+
+    <!-- Only hosting needs these, so phones without them can still install the app. -->
+    <uses-feature android:name="android.hardware.wifi.direct" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
 </manifest>

@@ -81,6 +81,21 @@ pub struct PhoneState {
     pub service_error: Option<String>,
 }
 
+/// Something on the shelf, for Android to find.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShelfItem {
+    /// Received: the path below Download/Boxcar. Sent: its `content://` address.
+    pub at: String,
+    pub sent: bool,
+    pub folder: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct ShelfState {
+    pub there: bool,
+    pub open: bool,
+}
+
 /// A file being received. It is hidden or marked partial until
 /// `finish` is called.
 #[derive(Debug)]
