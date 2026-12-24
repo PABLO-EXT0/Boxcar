@@ -444,11 +444,12 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
   host.addEventListener("pointercancel", () => (dn = null));
 
   /* ---------- every frame ---------- */
-  const CV = new T.Vector3(), O = new T.Vector3();
+  const CV = new T.Vector3(), UP = new T.Vector3(0, 1, 0);
   function layout() {
     const W = host.clientWidth, H = host.clientHeight;
     if (!W || !H) return;
-    const ph = W <= 700, was = L?.phone;
+    // the upright island, except where the stage is a low strip: a phone on its side
+    const ph = W <= 700 && !(W >= 480 && W > H * 1.8), was = L?.phone;
     L = { a: 0, b: 0, br: [], cam: new T.Vector3(), q: new T.Quaternion(), ...L, W, H, phone: ph };
     R.setSize(W, H, false);
     if (was !== ph) {
@@ -456,13 +457,28 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
       head = Math.max(L.a - 1.5, Math.min(head, L.b));
       if (was !== undefined) head = goal();
     }
+    aim(yaw);
+  }
+  // Where the camera stands before it is turned. A phone has no spare room beside the island, so there it
+  // also backs off and re-centres for the turn: both devices and the whole track stay on screen.
+  let aimed = 0;
+  function aim(turn: number) {
+    const { W, H, phone: ph } = L!;
     const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z),
       pts = ph ? [V(-5.2, 0, -5.6), V(4.9, 0, -5.6), V(3, 4.9, -5.6), V(-2.7, 3, -5.6), V(-4.8, 0, 4.4), V(4.9, 0, 4.4), V(0.4, 0, 6.6)] : [V(-12.6, 0, -2.6), V(12, 0, -2.6), V(9.6, 4.9, -2.6), V(-9.4, 3.3, -2.8), V(-6.4, 0, 5.8), V(6.6, 0, 5.8)];
+    if (ph) {
+      // the outer corners only matter once turned; they grow out of the middle, so the view at rest is unchanged
+      const t = Math.min(1, Math.abs(turn) / 0.12),
+        corners = [V(-5.4, -0.3, -6), V(-5.1, 3.2, -5.6), V(4.4, 4.8, -5.6), V(5, -0.3, -6), V(-4.9, 0, -2.6), V(5, 0, -2.6), V(5, 0, 3), V(-4.8, 0, 3.4), V(3.5, 0, 5.8), V(-2.8, 0, 6)];
+      for (const p of corners) pts.push(p.multiplyScalar(t));
+      for (const p of pts) p.applyAxisAngle(UP, -turn);
+    }
     cam.position.set(0, ph ? 40 : 31, ph ? 40 : 45);
     cam.lookAt(0, 0, 0);
     frame(cam, pts, W, H, ph ? { x: 6, y: 110, w: W - 12, h: H - 110 - 34 } : { x: 30, y: 74, w: W - 60, h: H - 74 - 44 });
-    L.cam.copy(cam.position);
-    L.q.copy(cam.quaternion);
+    L!.cam.copy(cam.position);
+    L!.q.copy(cam.quaternion);
+    aimed = turn;
   }
   let time = 0;
   function step(dt: number) {
@@ -526,13 +542,12 @@ export function createScene(host: HTMLElement, backend: Backend, wagons: Wagons,
       e.g.scale.set(1 - squash * 0.04, 1 + squash * 0.07, 1);
     }
     yaw = ease(yaw, yawT, 7, dt);
+    if (L.phone && Math.abs(yaw - aimed) > 1e-4) aim(yaw);
     cam.position.copy(L.cam);
     cam.quaternion.copy(L.q);
     if (Math.abs(yaw) > 1e-4) {
-      O.set(0, 0, 0);
-      CV.set(0, 1, 0);
-      cam.position.applyAxisAngle(CV, yaw);
-      cam.rotateOnWorldAxis(CV, yaw);
+      cam.position.applyAxisAngle(UP, yaw);
+      cam.rotateOnWorldAxis(UP, yaw);
     }
   }
 
