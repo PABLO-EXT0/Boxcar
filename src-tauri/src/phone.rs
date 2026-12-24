@@ -14,7 +14,9 @@ use boxcar_pairing::{Store, DEFAULT_PORT};
 use boxcar_screen::{DeviceKind, Entry, Keep, Network, Platform, Power, Redial, Screen, Side};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_files::{Destination, FilesExt, NewFile, Picked as FilePicked, ShelfItem};
-use tauri_plugin_link::{HostEvent, HostRequest, JoinRequest, LinkExt, LinkInfo, Status as LinkStatus};
+use tauri_plugin_link::{
+    HostEvent, HostRequest, JoinRequest, LinkExt, LinkInfo, Status as LinkStatus,
+};
 use tokio::net::{TcpSocket, TcpStream};
 
 use crate::bridge::{Details, Device, Status, Task};

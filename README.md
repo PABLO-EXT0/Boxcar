@@ -1,6 +1,6 @@
 # Boxcar
 
-Sends files between computers (Linux, Windows) and phones (Android 10 or newer), any two of them, over a direct Wi-Fi link: one starts a temporary network, the other joins it by scanning a code or typing a short key. No internet is used for the files. Early days: files and folders are loaded on a toy train and sent across. It passes automated tests; the train screen has not been confirmed on real hardware; [docs/TEST-1.md](docs/TEST-1.md) says how to try it.
+Sends files between computers (Linux, Windows) and phones (Android 10 or newer), any two of them, over a direct Wi-Fi link: one starts a temporary network, the other joins it by scanning a code or typing a short key. No internet is used for the files. Early days: files and folders are loaded on a toy train and sent across. Each device keeps a **Shelf** of what it sent and received. The look is dark only. It passes automated tests; the train screen has not been confirmed on real hardware; [docs/TEST-1.md](docs/TEST-1.md) says how to try it.
 
 ## Layout
 

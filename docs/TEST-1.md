@@ -89,6 +89,15 @@ These phones can stop apps in the background even while they are working. If the
 
 Source: [dontkillmyapp.com/vivo](https://dontkillmyapp.com/vivo).
 
+### The Shelf
+
+On each device, press the tray button at the top (**Shelf**). Everything that arrived and passed its check is listed, newest first; a folder is one line. Try **All**, **Received** and **Sent**, then close Boxcar, open it again and check the list is still there.
+
+- **Open** opens the file with its usual app. A computer does not open programs or scripts from here, only documents and media; use **Show in folder** for the rest.
+- **Show in folder** shows it in the file manager (computer) or opens Downloads (phone, received files).
+- On the phone, an `.apk` opens Android's installer, which asks you. A folder you sent from the phone cannot be opened from the Shelf.
+- **Remove from list** never deletes the file. Move or delete a file and its line says it is no longer there.
+
 ## 6. Check your internet was not used
 
 Look at the router or provider usage again. Sending 2 GB should **not** have added anything like 2 GB. Small changes are normal: other things in your home use the internet too, and some providers update the number only every few hours.
