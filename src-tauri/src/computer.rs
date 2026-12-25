@@ -404,13 +404,17 @@ impl Device for Computer {
         };
         let mut files = Vec::new();
         let mut left_out = 0;
+        // Windows takes a command line of 32,767 characters at most.
+        let mut room = if cfg!(windows) { 30_000 } else { 500_000 };
         for entry in entries {
             let Some(path) = reveal::received(&self.downloads, entry) else {
                 left_out += 1;
                 continue;
             };
             for file in list(&self.app, &[path])?.files {
-                if partner.takes(&file.name) {
+                let needs = file.id.len() + 3;
+                if partner.takes(&file.name) && needs <= room {
+                    room -= needs;
                     files.push(file.id);
                 } else {
                     left_out += 1;

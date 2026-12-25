@@ -185,7 +185,8 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
         missing = app;
         notice = `${PARTNER[app]} is not on this ${noun(S(), me(S()))}, or has not been opened since its last update.`;
       } else {
-        picked.clear();
+        // what this app does not take stays picked, for another one
+        for (const id of ids) picked.delete(id);
         notice = `${count(done.sent)} sent to ${PARTNER[app]}.${done.left_out ? ` ${done.left_out.toLocaleString("en")} left out.` : ""}`;
       }
     } catch (e) {
@@ -282,7 +283,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       const all = choosable.length > 1 && choosable.some((r) => !picked.has(r.id)) ? `<button type="button" class="more" data-u="chooseall">Pick all ${choosable.length}</button>` : "";
       const send =
         picked.size || notice
-          ? `<div class="hand">${notice ? `<p role="status">${esc(notice)}</p>` : ""}${missing ? `<button type="button" class="btn main wide" data-u="getapp">Get ${PARTNER[missing]}</button>` : ""}${apps.map((a) => `<button type="button" class="btn main wide" data-u="hand" data-v="${a}" ${handing ? "disabled" : ""}>Send ${picked.size.toLocaleString("en")} to ${PARTNER[a]}</button>`).join("")}${picked.size ? `<button type="button" class="more" data-u="unchoose">Clear picks</button>` : ""}</div>`
+          ? `<div class="hand">${notice ? `<p role="status">${esc(notice)}</p>` : ""}${missing ? `<button type="button" class="btn main wide" data-u="getapp">Get ${PARTNER[missing]}</button>` : ""}${apps.map((a) => `<button type="button" class="btn main wide" data-u="hand" data-v="${a}" ${handing ? "disabled" : ""}>Send ${(rows ?? []).filter((r) => picked.has(r.id) && takers(r, kindOf(s, me(s))).includes(a)).length.toLocaleString("en")} to ${PARTNER[a]}</button>`).join("")}${picked.size ? `<button type="button" class="more" data-u="unchoose">Clear picks</button>` : ""}</div>`
           : "";
       const none = { all: "Nothing yet. What you send and receive will be listed here.", in: "Nothing received yet.", sent: "Nothing sent yet." }[filter];
       return (

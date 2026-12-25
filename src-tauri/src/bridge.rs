@@ -247,7 +247,12 @@ fn board(screen: &Screen, device: &dyn Device, waiting: &Waiting) -> Result<Arri
     }
     let picked = std::mem::take(&mut *held);
     let files = picked.files.len();
-    let skipped = add_picked(screen, picked)?;
+    let skipped = add_picked(screen, picked.clone()).inspect_err(|_| {
+        // A trip may have set off just now: these wait for its end.
+        if screen.trip_running() {
+            *held = picked;
+        }
+    })?;
     Ok(Arrived {
         added: files.saturating_sub(skipped as usize),
         waiting: 0,
