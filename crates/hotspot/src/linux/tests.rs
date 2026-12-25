@@ -315,6 +315,7 @@ esac
 echo "hostapd $*" >>"$FAKE/calls"
 cat "$1" >"$FAKE/conf"
 [ -e "$FAKE/no-hostapd" ] && exit 1
+[ -e "$FAKE/no-exp7" ] && grep -q MAX-A-MPDU "$FAKE/conf" && exit 1
 [ -e "$FAKE/no-ax" ] && grep -q ieee80211ax "$FAKE/conf" && exit 1
 [ -e "$FAKE/no-5ghz" ] && grep -q hw_mode=a "$FAKE/conf" && exit 1
 [ -e "$FAKE/flaky" ] && rm "$FAKE/flaky" && exit 1
@@ -623,10 +624,17 @@ esac
         assert_eq!(rig.start_own(), line("ready 10.77.0.1 5 36 80"));
         assert!(!rig.read("conf").contains("ieee80211ax"));
 
+        // A card that refuses the long bursts keeps 802.11ax and 80 MHz.
+        let mut short = Rig::new("no-exp7", &["no-exp7"]);
+        assert_eq!(short.start_own(), line("ready 10.77.0.1 5 36 80"));
+        let conf = short.read("conf");
+        assert!(conf.contains("ieee80211ax=1") && !conf.contains("MAX-A-MPDU"));
+
         // A first try that fails for no lasting reason costs no speed.
         let mut flaky = Rig::new("flaky", &["flaky"]);
         assert_eq!(flaky.start_own(), line("ready 10.77.0.1 5 36 80"));
         assert!(flaky.read("conf").contains("ieee80211ax=1"));
+        assert!(flaky.read("conf").contains("[MAX-A-MPDU-LEN-EXP7]"));
 
         let mut slow = Rig::new("own-slow", &["no-5ghz"]);
         assert_eq!(slow.start_own(), line("ready 10.77.0.1 2.4 6 20"));
