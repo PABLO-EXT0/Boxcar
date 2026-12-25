@@ -96,6 +96,16 @@ pub struct ShelfState {
     pub open: bool,
 }
 
+/// How handing files to another app went.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Shared {
+    pub sent: u32,
+    pub left_out: u32,
+    /// That app is not installed.
+    pub missing: bool,
+}
+
 /// A file being received. It is hidden or marked partial until
 /// `finish` is called.
 #[derive(Debug)]

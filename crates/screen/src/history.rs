@@ -140,6 +140,44 @@ const OPENABLE: &[&str] = &[
     "aac", "pdf", "txt", "md", "csv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
 ];
 
+const PHOTOS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff", "avif", "dng",
+];
+const VIDEOS: &[&str] = &["mp4", "mkv", "mov", "avi", "webm", "m4v", "3gp"];
+
+/// An app that received files can be handed to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Partner {
+    /// Shrinks videos.
+    Vidsize,
+    /// The gallery: photos and videos, on a phone.
+    Sleeve,
+}
+
+impl Partner {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vidsize => "VidSize",
+            Self::Sleeve => "Sleeve",
+        }
+    }
+
+    /// The extensions of the files it takes.
+    pub fn types(self) -> Vec<&'static str> {
+        match self {
+            Self::Vidsize => VIDEOS.to_vec(),
+            Self::Sleeve => [PHOTOS, VIDEOS].concat(),
+        }
+    }
+
+    pub fn takes(self, name: &str) -> bool {
+        name.rsplit_once('.').is_some_and(|(stem, ext)| {
+            !stem.is_empty() && self.types().contains(&ext.to_ascii_lowercase().as_str())
+        })
+    }
+}
+
 /// Whether a file of this name may be opened. `executable` is whether the
 /// system would run the file itself.
 pub fn openable(name: &str, executable: bool) -> bool {
@@ -180,6 +218,16 @@ mod tests {
             sent: false,
             with: DeviceKind::Phone,
             at: at.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn each_partner_gets_only_what_it_takes() {
+        assert!(Partner::Vidsize.takes("a.MP4"));
+        assert!(!Partner::Vidsize.takes("a.jpg"));
+        assert!(Partner::Sleeve.takes("a.jpg") && Partner::Sleeve.takes("a.mkv"));
+        for name in ["a.pdf", "noext", ".mp4", "a.mp4.exe"] {
+            assert!(!Partner::Sleeve.takes(name), "{name}");
         }
     }
 

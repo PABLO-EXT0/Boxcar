@@ -281,6 +281,12 @@ export function demoBackend(): Backend {
     async shelfRemove(id) {
       shelf = shelf.filter((r) => r.id !== id);
     },
+    async handTo(ids) {
+      return { sent: ids.length, left_out: 0, missing: false };
+    },
+    async getApp(app) {
+      throw new Error(`The app would help you get ${app}`);
+    },
     async setSetting(key, value) {
       s.settings = { ...s.settings, [key]: value };
       emit();

@@ -15,7 +15,7 @@ use tauri::{
 
 use crate::{
     safe_dirs, safe_name, Error, NewFile, PendingFile, PhoneState, Picked, Result, SavedFile,
-    ShelfItem, ShelfState,
+    Shared, ShelfItem, ShelfState,
 };
 
 const PLUGIN_IDENTIFIER: &str = "com.boxcar.files";
@@ -111,6 +111,31 @@ impl<R: Runtime> Files<R> {
 
     pub fn show_downloads(&self) -> Result<()> {
         self.run("showDownloads", json!({}))
+    }
+
+    /// Files other apps have shared with this one since the last call.
+    pub fn take_shared(&self) -> Result<Picked> {
+        self.call("takeShared", json!({}))
+    }
+
+    /// Hands the received files among `items` whose extension is in `types` to
+    /// the app `package`, with leave to read them. `name` is what to call it.
+    pub fn share(
+        &self,
+        package: &str,
+        name: &str,
+        items: &[ShelfItem],
+        types: &[&str],
+    ) -> Result<Shared> {
+        self.call(
+            "share",
+            json!({ "target": package, "name": name, "items": items, "types": types }),
+        )
+    }
+
+    /// Opens the app store of these apps if it is installed, else `page`.
+    pub fn get_app(&self, page: &str) -> Result<()> {
+        self.run("getApp", json!({ "page": page }))
     }
 
     /// Opens the system picker and waits for the user.

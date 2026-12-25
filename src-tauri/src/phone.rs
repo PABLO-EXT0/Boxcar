@@ -12,8 +12,8 @@ use std::time::Duration;
 use boxcar_engine::{PartFile, PartId, Sink, Source, SourceFile, StdStore};
 use boxcar_pairing::{Store, DEFAULT_PORT};
 use boxcar_screen::{
-    openable_on_phone, phone_types, DeviceKind, Entry, Keep, Network, Platform, Power, Redial,
-    Screen, Side,
+    openable_on_phone, phone_types, DeviceKind, Entry, Keep, Network, Partner, Platform, Power,
+    Redial, Screen, Side,
 };
 use tauri::{AppHandle, Manager};
 use tauri_plugin_files::{Destination, FilesExt, NewFile, Picked as FilePicked, ShelfItem};
@@ -22,7 +22,14 @@ use tauri_plugin_link::{
 };
 use tokio::net::{TcpSocket, TcpStream};
 
-use crate::bridge::{Details, Device, Status, Task};
+use crate::bridge::{Details, Device, Handed, Status, Task};
+
+fn package(app: Partner) -> &'static str {
+    match app {
+        Partner::Vidsize => "com.vidsize.app",
+        Partner::Sleeve => "space.vortexmc.sleeve",
+    }
+}
 
 /// The network last joined, to join it again after a drop. Kept in memory only.
 #[derive(Clone, Default)]
@@ -476,6 +483,34 @@ impl Device for Phone {
 
     fn show(&self, _: &Entry) -> Result<(), String> {
         self.0.files().show_downloads().map_err(|e| e.to_string())
+    }
+
+    fn take_shared(&self) -> FilePicked {
+        // A failure here leaves the files with the plugin for the next call.
+        self.0.files().take_shared().unwrap_or_default()
+    }
+
+    fn hand_to(&self, entries: &[Entry], app: Partner) -> Result<Handed, String> {
+        let items: Vec<ShelfItem> = entries.iter().filter_map(item).collect();
+        let done = self
+            .0
+            .files()
+            .share(package(app), app.name(), &items, &app.types())
+            .map_err(|e| e.to_string())?;
+        Ok(Handed {
+            sent: done.sent,
+            // Entries whose place was never noted count as left out too.
+            left_out: done.left_out + (entries.len() - items.len()) as u32,
+            missing: done.missing,
+        })
+    }
+
+    fn get_app(&self, app: Partner) -> Result<(), String> {
+        let page = match app {
+            Partner::Vidsize => "https://vortexmc.space/vidsize/",
+            Partner::Sleeve => "https://vortexmc.space/sleeve/",
+        };
+        self.0.files().get_app(page).map_err(|e| e.to_string())
     }
 }
 

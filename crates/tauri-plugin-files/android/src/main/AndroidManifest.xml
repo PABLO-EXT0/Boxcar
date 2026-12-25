@@ -11,6 +11,13 @@
     <!-- Lets Boxcar hand an update to Android's installer, which asks the user. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- The apps received files can be handed to, to tell whether they are here. -->
+    <queries>
+        <package android:name="com.vidsize.app" />
+        <package android:name="space.vortexmc.sleeve" />
+        <package android:name="space.vortexmc.orbit" />
+    </queries>
+
     <application>
         <service
             android:name="com.boxcar.files.TransferService"

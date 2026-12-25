@@ -22,6 +22,8 @@ use super::{Details, Device, Status, Task};
 struct Loopback {
     /// What the next pick returns.
     pick: Mutex<Vec<PathBuf>>,
+    /// What another app has just given.
+    shared: Mutex<Vec<PathBuf>>,
     /// Where the computer listens, once it does.
     address: Arc<Mutex<Option<SocketAddr>>>,
 }
@@ -45,6 +47,14 @@ fn list(path: &Path, dirs: Vec<String>, out: &mut Vec<PickedFile>) {
 }
 
 impl Device for Loopback {
+    fn take_shared(&self) -> Picked {
+        let mut files = Vec::new();
+        for path in std::mem::take(&mut *self.shared.lock().unwrap()) {
+            list(&path, Vec::new(), &mut files);
+        }
+        Picked { files, skipped: 0 }
+    }
+
     fn pick(&self, _folders: bool) -> Result<Picked, String> {
         let mut files = Vec::new();
         for path in self.pick.lock().unwrap().iter() {
@@ -123,6 +133,7 @@ impl App {
         });
         let device = Arc::new(Loopback {
             pick: Mutex::default(),
+            shared: Mutex::default(),
             address,
         });
         let app = mock_builder()
@@ -131,6 +142,7 @@ impl App {
             .unwrap();
         app.manage(screen);
         app.manage::<Arc<dyn Device>>(device.clone());
+        app.manage(Arc::new(super::Waiting::default()));
         let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
@@ -232,4 +244,26 @@ async fn folders_go_both_ways_through_the_commands() {
     }
     phone.call("bridge_disconnect", json!({})).await.unwrap();
     laptop.call("bridge_disconnect", json!({})).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_from_other_apps_wait_on_the_train() {
+    let tmp = tempfile::tempdir().unwrap();
+    let phone = App::new(&tmp.path().join("phone"), Side::Phone, Arc::default());
+    let file = tmp.path().join("clip.mp4");
+    fs::write(&file, b"abc").unwrap();
+    *phone.device.shared.lock().unwrap() = vec![file];
+    let got = phone.call("bridge_take_shared", json!({})).await.unwrap();
+    assert_eq!(got["added"], 1);
+    // On the train, and nothing has set off by itself.
+    let view = phone.call("bridge_view", json!({})).await.unwrap();
+    assert_eq!(view["run"], "idle");
+    assert_eq!(view["lots"].as_array().unwrap().len(), 1);
+    let again = phone.call("bridge_take_shared", json!({})).await.unwrap();
+    assert_eq!(again["added"], 0);
+    // Nothing on the shelf, so nothing to hand on.
+    let refused = phone
+        .call("bridge_hand_to", json!({ "ids": [1], "app": "sleeve" }))
+        .await;
+    assert!(refused.is_err());
 }

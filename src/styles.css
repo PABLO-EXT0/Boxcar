@@ -55,7 +55,9 @@ body.over::after{content:"Drop them in";position:fixed;inset:14px;border:5px das
 
 /* the shelf */
 #sheet .shelf li{align-items:flex-start;padding:12px 0}#sheet .shelf .off .k,#sheet .shelf .off b{opacity:.6}#sheet .shelf .why{margin-top:2px;font-weight:700}
-.shelf .acts{flex-wrap:wrap;align-items:center}.shelf .more{margin:0;min-height:44px}
+.shelf .acts{flex-wrap:wrap;align-items:center}
+.pickbox{width:44px;height:44px;flex:none;border-radius:12px;border:2px solid var(--mute);display:grid;place-items:center;color:transparent}.pickbox[aria-checked=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.hand{position:sticky;bottom:-24px;margin:8px -24px -24px;padding:12px 24px 20px;background:var(--paper);border-top:1.5px solid var(--wash);display:flex;flex-direction:column;gap:8px}.hand .wide{margin:0}.hand .more{margin:0 auto}@media(max-width:700px){.hand{bottom:-20px;margin:8px -20px -20px;padding:12px 20px 16px}}.shelf .more{margin:0;min-height:44px}
 
 /* joined to the real app */
 .way .to{color:var(--mute);padding:0 10px;line-height:44px}

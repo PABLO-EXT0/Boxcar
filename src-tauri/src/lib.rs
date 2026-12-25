@@ -11,6 +11,8 @@ use tauri::Manager;
 mod bridge;
 #[cfg(desktop)]
 mod computer;
+#[cfg(desktop)]
+mod neighbours;
 #[cfg(mobile)]
 mod phone;
 #[cfg(desktop)]
@@ -34,8 +36,12 @@ pub fn run() {
         .plugin(setup::link_plugin())
         .plugin(setup::files_plugin());
 
+    // Registered first: a second start hands its files to this one and ends.
     #[cfg(desktop)]
     let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            computer::handed(app, args.into_iter().skip(1).map(Into::into), cwd.as_ref());
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(boxcar_hotspot::Hotspot)
@@ -64,6 +70,7 @@ pub fn run() {
             app.manage(Screen::new(platform));
             let device: Arc<dyn bridge::Device> = Arc::new(device);
             app.manage(device);
+            app.manage(Arc::new(bridge::Waiting::default()));
             app.manage(update::Offered::default());
             Ok(())
         })

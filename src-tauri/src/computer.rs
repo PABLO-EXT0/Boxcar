@@ -2,7 +2,8 @@
 //! other device's.
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -11,14 +12,14 @@ use boxcar_engine::StdStore;
 use boxcar_hotspot::join::{Joined, Joiner};
 use boxcar_hotspot::Hotspot;
 use boxcar_pairing::{Store, DEFAULT_PORT};
-use boxcar_screen::{DeviceKind, Entry, Network, Platform, Redial, Screen, Side};
+use boxcar_screen::{DeviceKind, Entry, Network, Partner, Platform, Redial, Screen, Side};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_files::{FilesExt, Picked};
 use tokio::net::{TcpSocket, TcpStream};
 
-use crate::bridge::{add_picked, Details, Device, Status, Task};
-use crate::reveal;
+use crate::bridge::{add_picked, Details, Device, Handed, Status, Task};
+use crate::{neighbours, reveal};
 
 /// The join to another device's network, shared with the redial.
 #[derive(Default)]
@@ -112,6 +113,26 @@ async fn reach(at: Joined) -> Result<TcpStream, String> {
     ))
 }
 
+/// Files given to Boxcar as arguments, until the screen takes them.
+#[derive(Default)]
+pub struct Inbox(Mutex<Vec<PathBuf>>);
+
+/// Notes the files among a start's arguments, and brings the window forward.
+pub fn handed(app: &AppHandle, args: impl Iterator<Item = PathBuf>, cwd: &Path) {
+    let files = neighbours::files_in(args, cwd);
+    if let Some(inbox) = app.try_state::<Inbox>() {
+        inbox
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(files);
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 pub struct Computer {
     app: AppHandle,
     downloads: PathBuf,
@@ -124,6 +145,13 @@ pub fn platform(app: &AppHandle) -> Result<(Platform, Computer), Box<dyn std::er
     let data = app.path().app_data_dir()?;
     let link = Arc::new(Link::default());
     app.manage(link.clone());
+    app.manage(Inbox::default());
+    if let Ok(dir) = app.path().data_dir() {
+        // Lets the other apps find Boxcar to hand it files.
+        neighbours::announce(&dir);
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    handed(app, std::env::args_os().skip(1).map(PathBuf::from), &cwd);
     // A crash may have left a join behind.
     tauri::async_runtime::spawn_blocking(boxcar_hotspot::join::cleanup_stale);
     let device = Computer {
@@ -342,6 +370,69 @@ impl Device for Computer {
 
     fn show(&self, entry: &Entry) -> Result<(), String> {
         reveal::show(&self.downloads, entry)
+    }
+
+    fn take_shared(&self) -> Picked {
+        let paths = std::mem::take(
+            &mut *self
+                .app
+                .state::<Inbox>()
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        if paths.is_empty() {
+            return Picked::default();
+        }
+        let count = paths.len() as u32;
+        list(&self.app, &paths).unwrap_or(Picked {
+            files: Vec::new(),
+            skipped: count,
+        })
+    }
+
+    fn hand_to(&self, entries: &[Entry], partner: Partner) -> Result<Handed, String> {
+        if partner != Partner::Vidsize {
+            return Err(format!("{} is only on phones.", partner.name()));
+        }
+        let data = self.app.path().data_dir().map_err(|e| e.to_string())?;
+        let Some(program) = neighbours::find(&data, partner) else {
+            return Ok(Handed {
+                missing: true,
+                ..Handed::default()
+            });
+        };
+        let mut files = Vec::new();
+        let mut left_out = 0;
+        for entry in entries {
+            let Some(path) = reveal::received(&self.downloads, entry) else {
+                left_out += 1;
+                continue;
+            };
+            for file in list(&self.app, &[path])?.files {
+                if partner.takes(&file.name) {
+                    files.push(file.id);
+                } else {
+                    left_out += 1;
+                }
+            }
+        }
+        if files.is_empty() {
+            return Err(format!(
+                "There is nothing there that {} takes.",
+                partner.name()
+            ));
+        }
+        neighbours::start(Command::new(program).args(&files), partner)?;
+        Ok(Handed {
+            sent: files.len() as u32,
+            left_out,
+            missing: false,
+        })
+    }
+
+    fn get_app(&self, partner: Partner) -> Result<(), String> {
+        reveal::browse(neighbours::page(partner))
     }
 }
 
