@@ -1,5 +1,19 @@
 /** Pure sums and words over a snapshot. */
-import type { DeviceKind, Kind, Lot, Piece, Side, Snapshot } from "./backend/types";
+import type { DeviceKind, Kind, Lot, Partner, Piece, ShelfRow, Side, Snapshot } from "./backend/types";
+
+export const PARTNER: Record<Partner, string> = { vidsize: "VidSize", sleeve: "Sleeve" };
+
+/** Which apps could use a shelf entry on this device. A folder may hold anything. */
+export function takers(r: ShelfRow, me: DeviceKind): Partner[] {
+  if (r.sent || !r.there) return [];
+  const video = r.folder || r.kind === "video",
+    picture = video || r.kind === "photo";
+  const out: Partner[] = [];
+  if (video) out.push("vidsize");
+  // the gallery is only on phones
+  if (picture && me === "phone") out.push("sleeve");
+  return out;
+}
 
 const MB = 1e6,
   GB = 1e9;

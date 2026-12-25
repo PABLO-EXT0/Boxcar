@@ -32,6 +32,14 @@ fn executable(_: &fs::Metadata) -> bool {
     false
 }
 
+/// A received file or folder that is still there.
+pub fn received(root: &Path, entry: &Entry) -> Option<PathBuf> {
+    (!entry.sent)
+        .then(|| locate(root, entry))
+        .flatten()
+        .filter(|p| p.exists())
+}
+
 /// What "Open" may hand to the system: a folder, or a harmless file. A link is
 /// judged by what it points to.
 fn to_open(path: &Path, folder: bool) -> Option<PathBuf> {
@@ -138,6 +146,11 @@ fn select(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     launch(path.parent().ok_or("That has no folder.")?)
+}
+
+/// Opens one of Boxcar's own web addresses in the browser.
+pub fn browse(address: &'static str) -> Result<(), String> {
+    launch(Path::new(address))
 }
 
 pub fn open(root: &Path, entry: &Entry) -> Result<(), String> {

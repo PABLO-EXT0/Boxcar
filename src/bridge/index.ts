@@ -2,7 +2,7 @@
  * Joins the screen to the app: `Snapshot` comes from the Rust side as it is
  * (src-tauri/src/bridge.rs), polled, and every command is one `invoke`.
  */
-import type { Backend, ShelfRow, Snapshot } from "../backend/types";
+import type { Arrived, Backend, Handed, ShelfRow, Snapshot } from "../backend/types";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -73,6 +73,9 @@ export async function bridgeBackend(invoke: Invoke): Promise<Backend> {
     shelfOpen: (id) => send("bridge_shelf_open", { id }),
     shelfShow: (id) => send("bridge_shelf_show", { id }),
     shelfRemove: (id) => send("bridge_shelf_remove", { id }),
+    takeShared: () => send<Arrived>("bridge_take_shared"),
+    handTo: (ids, app) => invoke<Handed>("bridge_hand_to", { ids, app }),
+    getApp: (app) => invoke("bridge_get_app", { app }),
     async setSetting(key, value) {
       if (key === "ask") await send("bridge_ask", { ask: value });
     },

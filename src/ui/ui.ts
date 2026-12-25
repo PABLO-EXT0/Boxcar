@@ -1,8 +1,8 @@
 /** The words around the train: top bar, wagon strip, lever and sheets. Shared by the 3D and plain views. */
-import type { Backend, Details, Kind, Settings, ShelfRow, Snapshot } from "../backend/types";
+import type { Backend, Details, Kind, Partner, Settings, ShelfRow, Snapshot } from "../backend/types";
 import { formatKey, parseKey, qrText } from "../link";
 import type { Setup, System, Update } from "../bridge/system";
-import { busy, count, ago, here, kindOf, lotBytes, lotFiles, noun, other, peerWords, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
+import { PARTNER, takers, busy, count, ago, here, kindOf, lotBytes, lotFiles, noun, other, peerWords, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
 import { qrSvg } from "./qr";
 import { type Car, type Wagons, KIND_COLOR } from "../wagons";
 
@@ -166,9 +166,60 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   let rows: ShelfRow[] | null = null,
     filter: "all" | "in" | "sent" = "all",
     seen = "";
+  // received entries picked to hand to another app, and what to say about it
+  const picked = new Set<number>();
+  let notice = "",
+    missing: Partner | null = null,
+    handing = false;
+  const myKind = () => kindOf(S(), me(S()));
+  async function handTo(app: Partner) {
+    if (handing) return;
+    handing = true;
+    notice = "";
+    missing = null;
+    again();
+    const ids = (rows ?? []).filter((r) => picked.has(r.id) && takers(r, myKind()).includes(app)).map((r) => r.id);
+    try {
+      const done = await backend.handTo(ids, app);
+      if (done.missing) {
+        missing = app;
+        notice = `${PARTNER[app]} is not on this ${noun(S(), me(S()))}, or has not been opened since its last update.`;
+      } else {
+        // what this app does not take stays picked, for another one
+        for (const id of ids) picked.delete(id);
+        notice = `${count(done.sent)} sent to ${PARTNER[app]}.${done.left_out ? ` ${done.left_out.toLocaleString("en")} left out.` : ""}`;
+      }
+    } catch (e) {
+      notice = e instanceof Error ? e.message : String(e);
+    }
+    handing = false;
+    again();
+  }
+  // other apps can hand files to Boxcar at any time
+  let held = 0,
+    looking = false;
+  async function takeShared() {
+    if (looking || !backend.takeShared || document.hidden) return;
+    looking = true;
+    try {
+      const got = await backend.takeShared();
+      if (got.added) {
+        shut();
+        say(`${count(got.added)} on the train, ready to send.${got.skipped ? ` ${got.skipped} could not be read.` : ""}`);
+      } else if (got.waiting && got.waiting !== held) say(`${count(got.waiting)} will be loaded when this trip ends.`);
+      else if (got.skipped && !got.waiting) say(`${got.skipped} could not be read.`);
+      held = got.waiting;
+    } catch (e) {
+      say(e instanceof Error ? e.message : String(e));
+    }
+    looking = false;
+  }
+  setInterval(() => void takeShared(), 1000);
   async function loadShelf() {
     try {
       rows = await backend.shelf();
+      // what has gone since cannot stay picked
+      for (const id of picked) if (!rows.some((r) => r.id === id && takers(r, myKind()).length)) picked.delete(id);
     } catch (e) {
       rows ??= [];
       say(e instanceof Error ? e.message : String(e));
@@ -222,13 +273,24 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
         const phone = r.with === "phone",
           who = `${phone === (kindOf(s, me(s)) === "phone") ? "the other" : "the"} ${phone ? "phone" : "laptop"}`;
         const b = (u: string, label: string, cls = "btn") => `<button type="button" class="${cls}" data-u="${u}" data-v="${r.id}">${label}</button>`;
-        return `<li class="${r.there || !r.note ? "" : "off"}"><span class="k">${icon(r.folder ? "folder" : r.kind)}</span><div><b>${esc(r.name)}</b><small>${r.folder ? `Folder, ${count(r.files)}, ` : ""}${size(r.bytes)}</small><small>${r.sent ? "Sent to" : "Received from"} ${who}, ${ago(r.time, Date.now())}</small>${r.note ? `<small class="why">${esc(r.note)}</small>` : ""}<p class="acts">${r.open ? b("sopen", "Open", "btn main") : ""}${r.show ? b("sshow", "Show in folder") : ""}${b("sdrop", "Remove from list", "more")}</p></div></li>`;
+        const pick = takers(r, kindOf(s, me(s))).length
+          ? `<button type="button" class="pickbox" role="checkbox" aria-checked="${picked.has(r.id)}" aria-label="Pick ${esc(r.name)}" data-u="choose" data-v="${r.id}">${icon("check", 18)}</button>`
+          : "";
+        return `<li class="${r.there || !r.note ? "" : "off"}"><span class="k">${icon(r.folder ? "folder" : r.kind)}</span><div><b>${esc(r.name)}</b><small>${r.folder ? `Folder, ${count(r.files)}, ` : ""}${size(r.bytes)}</small><small>${r.sent ? "Sent to" : "Received from"} ${who}, ${ago(r.time, Date.now())}</small>${r.note ? `<small class="why">${esc(r.note)}</small>` : ""}<p class="acts">${r.open ? b("sopen", "Open", "btn main") : ""}${r.show ? b("sshow", "Show in folder") : ""}${b("sdrop", "Remove from list", "more")}</p></div>${pick}</li>`;
       });
+      const choosable = shown.filter((r) => takers(r, kindOf(s, me(s))).length);
+      const apps = (["vidsize", "sleeve"] as Partner[]).filter((a) => (rows ?? []).some((r) => picked.has(r.id) && takers(r, kindOf(s, me(s))).includes(a)));
+      const all = choosable.length > 1 && choosable.some((r) => !picked.has(r.id)) ? `<button type="button" class="more" data-u="chooseall">Pick all ${choosable.length}</button>` : "";
+      const send =
+        picked.size || notice
+          ? `<div class="hand">${notice ? `<p role="status">${esc(notice)}</p>` : ""}${missing ? `<button type="button" class="btn main wide" data-u="getapp">Get ${PARTNER[missing]}</button>` : ""}${apps.map((a) => `<button type="button" class="btn main wide" data-u="hand" data-v="${a}" ${handing ? "disabled" : ""}>Send ${(rows ?? []).filter((r) => picked.has(r.id) && takers(r, kindOf(s, me(s))).includes(a)).length.toLocaleString("en")} to ${PARTNER[a]}</button>`).join("")}${picked.size ? `<button type="button" class="more" data-u="unchoose">Clear picks</button>` : ""}</div>`
+          : "";
       const none = { all: "Nothing yet. What you send and receive will be listed here.", in: "Nothing received yet.", sent: "Nothing sent yet." }[filter];
       return (
-        head("Shelf", "What this device sent and received, newest first. Removing from the list keeps the file.") +
+        head("Shelf", "What this device sent and received, newest first. Tick received files to hand them to another app. Removing from the list keeps the file.") +
         `<span class="seg" role="group" aria-label="Show">${tab("all", "All")}${tab("in", "Received")}${tab("sent", "Sent")}</span>` +
-        (rows === null ? `<p class="none">Looking…</p>` : items.length ? `<ul class="shelf">${items.join("")}</ul>` : `<p class="none">${none}</p>`)
+        (rows === null ? `<p class="none">Looking…</p>` : items.length ? `${all}<ul class="shelf">${items.join("")}</ul>` : `<p class="none">${none}</p>`) +
+        send
       );
     },
     link: (s) => {
@@ -332,7 +394,11 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
   };
   function show(k: Sheet) {
     open = k;
-    if (k === "shelf") void loadShelf();
+    if (k === "shelf") {
+      notice = "";
+      missing = null;
+      void loadShelf();
+    }
     painted = V[k](S());
     box.innerHTML = `<div class="in">${painted}</div>`;
     if (!box.open) box.showModal();
@@ -393,7 +459,25 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     } else if (u === "filter") {
       filter = v as typeof filter;
       again();
-    } else if (u === "sopen") void run(backend.shelfOpen(+v)).then(loadShelf);
+    } else if (u === "choose") {
+      if (!picked.delete(+v)) picked.add(+v);
+      notice = "";
+      missing = null;
+      again();
+    } else if (u === "chooseall") {
+      for (const r of rows ?? []) if ((filter === "all" || r.sent === (filter === "sent")) && takers(r, myKind()).length) picked.add(r.id);
+      again();
+    } else if (u === "unchoose") {
+      picked.clear();
+      notice = "";
+      missing = null;
+      again();
+    } else if (u === "hand") void handTo(v as Partner);
+    else if (u === "getapp") void backend.getApp(missing!).catch((e) => {
+      notice = e instanceof Error ? e.message : String(e);
+      again();
+    });
+    else if (u === "sopen") void run(backend.shelfOpen(+v)).then(loadShelf);
     else if (u === "sshow") void run(backend.shelfShow(+v)).then(loadShelf);
     else if (u === "sdrop") void run(backend.shelfRemove(+v)).then(loadShelf);
     else if (u === "on") void connect("host");

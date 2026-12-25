@@ -21,7 +21,7 @@ mod key;
 mod trip;
 
 use history::History;
-pub use history::{openable, openable_on_phone, phone_types, Entry};
+pub use history::{openable, openable_on_phone, phone_types, Entry, Partner};
 pub use key::phone_network;
 pub use trip::{Arrival, ArrivedLot, Chosen, Kind, LotView, PieceView, Run, Side};
 use trip::{Cargo, Trip};
@@ -420,6 +420,11 @@ impl Screen {
                 inner.problem = Some("The setting could not be saved.".into());
             }
         }
+    }
+
+    /// Whether a trip is under way or paused, when nothing can be added.
+    pub fn trip_running(&self) -> bool {
+        self.lock().trip.as_ref().is_some_and(Trip::running)
     }
 
     /// Puts files and folders on the train.

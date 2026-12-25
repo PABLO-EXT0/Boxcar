@@ -80,6 +80,24 @@ export interface Settings {
   speed?: "full" | "easy";
 }
 
+/** An app received files can be handed to. */
+export type Partner = "vidsize" | "sleeve";
+
+/** How a hand-over went. With `missing`, the app is not here and nothing was done. */
+export interface Handed {
+  sent: number;
+  left_out: number;
+  missing: boolean;
+}
+
+/** Files other apps gave to Boxcar since the last look. */
+export interface Arrived {
+  added: number;
+  /** Held until the trip under way ends. */
+  waiting: number;
+  skipped: number;
+}
+
 /** What a joining device needs to reach the host. `code` is empty when connecting again. */
 export interface Details {
   name: string;
@@ -170,5 +188,10 @@ export interface Backend {
   shelfShow(id: number): Promise<void>;
   /** Take it off the list. The file is left alone. */
   shelfRemove(id: number): Promise<void>;
+  /** Puts what other apps shared with Boxcar on the train. */
+  takeShared?(): Promise<Arrived>;
+  /** Hands received shelf entries to another app. */
+  handTo(ids: number[], app: Partner): Promise<Handed>;
+  getApp(app: Partner): Promise<void>;
   setSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>;
 }

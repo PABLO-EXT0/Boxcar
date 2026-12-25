@@ -6,6 +6,7 @@ import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DownloadManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
@@ -21,6 +22,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import android.webkit.WebView
 import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import androidx.core.content.FileProvider
@@ -76,11 +78,28 @@ class ShelfArgs {
 }
 
 @InvokeArg
+class ShareArgs {
+    lateinit var target: String
+    lateinit var name: String
+    var items: Array<ShelfArgs> = arrayOf()
+    var types: Array<String> = arrayOf()
+}
+
+@InvokeArg
+class PageArgs {
+    lateinit var page: String
+}
+
+@InvokeArg
 class CheckArgs {
     var items: Array<ShelfArgs> = arrayOf()
 }
 
 private const val APP_FOLDER = "Boxcar"
+private const val STORE = "space.vortexmc.orbit"
+// More addresses than this do not fit in one hand-over.
+private const val MOST_SHARED = 500
+private const val TAKEN = "com.boxcar.files.TAKEN"
 private const val APK = "application/vnd.android.package-archive"
 
 @TauriPlugin(
@@ -93,6 +112,173 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
     private val io = Executors.newSingleThreadExecutor()
     private val resolver get() = activity.contentResolver
     private var picking = false
+
+    // Shared by the two instances of this plugin, so that a share is read once.
+    private companion object {
+        val shared = mutableListOf<Uri>()
+    }
+
+    override fun load(webView: WebView) {
+        collect(activity.intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        collect(intent)
+    }
+
+    /** Notes the files of a "Share" from another app. */
+    private fun collect(intent: Intent?) {
+        if (intent == null) return
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        // Reopening from Recents repeats an old share, whose leave has ended.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.getBooleanExtra(TAKEN, false)) return
+        intent.putExtra(TAKEN, true)
+        val uris = try {
+            streams(intent)
+        } catch (e: Exception) {
+            listOf()
+        }
+        synchronized(shared) { shared.addAll(uris.filter { foreign(it) }) }
+    }
+
+    @Suppress("DEPRECATION") // the typed forms need Android 13
+    private fun streams(intent: Intent): List<Uri> {
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+        } else {
+            listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+        }
+        if (uris.isNotEmpty()) return uris.filterNotNull()
+        val clip = intent.clipData ?: return listOf()
+        return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+    }
+
+    /**
+     * Whether another app serves this address. Boxcar can read its own files,
+     * pairing keys included, so another app must not be able to name them; a
+     * `file:` address could do the same.
+     */
+    private fun foreign(uri: Uri): Boolean {
+        if (uri.scheme != "content") return false
+        val authority = uri.authority?.substringAfterLast('@') ?: return false
+        if (authority.startsWith(activity.packageName)) return false
+        val provider = activity.packageManager.resolveContentProvider(authority, 0)
+        return provider?.packageName != activity.packageName
+    }
+
+    @Command
+    fun takeShared(invoke: Invoke) {
+        val uris = synchronized(shared) { shared.toList().also { shared.clear() } }
+        background(invoke) { describe(uris) }
+    }
+
+    /** The name and size of each address, as the picker gives them. */
+    private fun describe(uris: List<Uri>): JSObject {
+        val files = JSArray()
+        var skipped = 0
+        for (uri in uris) {
+            try {
+                val columns = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                resolver.query(uri, columns, null, null, null)!!.use {
+                    check(it.moveToFirst())
+                    var size = if (it.isNull(1)) null else it.getLong(1)
+                    if (size == null) {
+                        size = resolver.openFileDescriptor(uri, "r")?.use { f ->
+                            f.statSize.takeIf { bytes -> bytes >= 0 }
+                        }
+                    }
+                    files.put(entry(uri, it.getString(0), listOf(), size))
+                }
+            } catch (e: Exception) {
+                skipped++
+            }
+        }
+        return picked(files, skipped)
+    }
+
+    // Handing received files to another app
+
+    @Command
+    fun share(invoke: Invoke) {
+        val args = invoke.parseArgs(ShareArgs::class.java)
+        background(invoke) {
+            val result = JSObject()
+            try {
+                @Suppress("DEPRECATION")
+                activity.packageManager.getPackageInfo(args.target, 0)
+            } catch (e: PackageManager.NameNotFoundException) {
+                return@background result.put("missing", true)
+            }
+            val uris = ArrayList<Uri>()
+            val kinds = mutableSetOf<String>()
+            var leftOut = 0
+            for (item in args.items) {
+                if (item.sent) continue
+                val found = if (item.folder) inFolder(item.at) else {
+                    listOfNotNull(find(item)?.let { it to item.at.substringAfterLast('/') })
+                }
+                if (found.isEmpty()) leftOut++
+                for ((uri, name) in found) {
+                    val extension = name.substringAfterLast('.', "").lowercase()
+                    if (extension in args.types && uris.size < MOST_SHARED) {
+                        uris.add(uri)
+                        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                        kinds.add(mime?.substringBefore('/') ?: "*")
+                    } else {
+                        leftOut++
+                    }
+                }
+            }
+            check(uris.isNotEmpty()) { "There is nothing there that ${args.name} takes." }
+            val kind = kinds.singleOrNull()?.takeIf { it == "image" || it == "video" }
+            val intent = Intent(
+                if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE
+            )
+                .setPackage(args.target)
+                .setType(if (kind == null) "*/*" else "$kind/*")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (uris.size == 1) intent.putExtra(Intent.EXTRA_STREAM, uris[0])
+            else intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            // The read leave travels with the clip.
+            val clip = ClipData.newRawUri("", uris[0])
+            uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+            intent.clipData = clip
+            try {
+                activity.startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                throw IllegalStateException("Update ${args.name}: this version cannot take files from Boxcar.")
+            }
+            result.put("sent", uris.size)
+            result.put("leftOut", leftOut)
+        }
+    }
+
+    /** Every received file below a folder, with its name. */
+    private fun inFolder(name: String): List<Pair<Uri, String>> {
+        val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME)
+        val found = mutableListOf<Pair<Uri, String>>()
+        resolver.query(downloads, columns, BELOW, arrayOf(below(name)), null)?.use {
+            while (it.moveToNext()) {
+                found.add(ContentUris.withAppendedId(downloads, it.getLong(0)) to it.getString(1))
+            }
+        }
+        return found
+    }
+
+    @Command
+    fun getApp(invoke: Invoke) {
+        val args = invoke.parseArgs(PageArgs::class.java)
+        try {
+            val store = activity.packageManager.getLaunchIntentForPackage(STORE)
+            activity.startActivity(
+                store ?: Intent(Intent.ACTION_VIEW, Uri.parse(args.page))
+            )
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject("Get it from ${args.page}")
+        }
+    }
 
     private fun background(invoke: Invoke, work: () -> JSObject) {
         io.execute {
@@ -562,17 +748,14 @@ class FilesPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private fun folderThere(name: String): Boolean {
-        val escaped = received("$name/")
-            .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        return resolver.query(
-            downloads,
-            arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? ESCAPE '\\'",
-            arrayOf("$escaped%"),
-            null,
-        )?.use { it.moveToFirst() } == true
-    }
+    private val BELOW get() = "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? ESCAPE '\\'"
+
+    private fun below(name: String): String = received("$name/")
+        .replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+    private fun folderThere(name: String): Boolean = resolver.query(
+        downloads, arrayOf(MediaStore.MediaColumns._ID), BELOW, arrayOf(below(name)), null,
+    )?.use { it.moveToFirst() } == true
 
     private fun readable(uri: Uri): Boolean =
         resolver.openFileDescriptor(uri, "r")?.use { true } == true

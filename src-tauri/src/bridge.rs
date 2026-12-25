@@ -4,9 +4,9 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use boxcar_screen::{Chosen, DeviceKind, Entry, Kind, Screen, View};
+use boxcar_screen::{Chosen, DeviceKind, Entry, Kind, Partner, Screen, View};
 use serde::{Deserialize, Serialize};
 use tauri::{Runtime, State};
 use tauri_plugin_files::Picked;
@@ -21,6 +21,32 @@ pub struct Details {
 }
 
 pub type Task = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
+/// How handing files to another app went.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Handed {
+    /// Files handed over.
+    pub sent: u32,
+    /// Files among the chosen ones that the app does not take, or that are gone.
+    pub left_out: u32,
+    /// The app is not on this device; nothing was done.
+    pub missing: bool,
+}
+
+/// Files other apps gave to Boxcar that are not on the train yet.
+#[derive(Default)]
+pub struct Waiting(Mutex<Picked>);
+
+/// What became of files given by other apps.
+#[derive(Default, Serialize)]
+pub struct Arrived {
+    /// Put on the train just now.
+    added: usize,
+    /// Held back until the trip under way ends.
+    waiting: usize,
+    /// Could not be read.
+    skipped: u32,
+}
 
 /// What can be done with a shelf entry on this device, now.
 #[derive(Clone, Default, Serialize)]
@@ -81,6 +107,18 @@ pub trait Device: Send + Sync + 'static {
     fn open(&self, entry: &Entry) -> Result<(), String>;
     /// Shows where it is.
     fn show(&self, entry: &Entry) -> Result<(), String>;
+    /// Files other apps have given to Boxcar since the last call.
+    fn take_shared(&self) -> Picked {
+        Picked::default()
+    }
+    /// Hands received files to another app on this device. May block.
+    fn hand_to(&self, _entries: &[Entry], _app: Partner) -> Result<Handed, String> {
+        Err("This device cannot do that.".into())
+    }
+    /// Opens the way to installing an app that is missing.
+    fn get_app(&self, _app: Partner) -> Result<(), String> {
+        Err("This device cannot do that.".into())
+    }
 }
 
 type Dev<'a> = State<'a, Arc<dyn Device>>;
@@ -191,6 +229,77 @@ async fn bridge_shelf(screen: App<'_>, device: Dev<'_>) -> Result<Vec<Row>, Stri
     .await
 }
 
+/// Puts what other apps gave on the train, or keeps it while a trip is under
+/// way. Nothing is sent until the person starts the trip.
+fn board(screen: &Screen, device: &dyn Device, waiting: &Waiting) -> Result<Arrived, String> {
+    let new = device.take_shared();
+    let mut held = waiting.0.lock().unwrap_or_else(PoisonError::into_inner);
+    held.files.extend(new.files);
+    held.skipped += new.skipped;
+    if held.files.is_empty() && held.skipped == 0 {
+        return Ok(Arrived::default());
+    }
+    if screen.trip_running() {
+        return Ok(Arrived {
+            waiting: held.files.len(),
+            ..Arrived::default()
+        });
+    }
+    let picked = std::mem::take(&mut *held);
+    let files = picked.files.len();
+    let skipped = add_picked(screen, picked.clone()).inspect_err(|_| {
+        // A trip may have set off just now: these wait for its end.
+        if screen.trip_running() {
+            *held = picked;
+        }
+    })?;
+    Ok(Arrived {
+        added: files.saturating_sub(skipped as usize),
+        waiting: 0,
+        skipped,
+    })
+}
+
+#[tauri::command]
+async fn bridge_take_shared(
+    screen: App<'_>,
+    device: Dev<'_>,
+    waiting: State<'_, Arc<Waiting>>,
+) -> Result<Arrived, String> {
+    let waiting = Arc::clone(&waiting);
+    away(screen, device, move |screen, device| {
+        board(screen, device, &waiting)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn bridge_hand_to(
+    screen: App<'_>,
+    device: Dev<'_>,
+    ids: Vec<u64>,
+    app: Partner,
+) -> Result<Handed, String> {
+    away(screen, device, move |screen, device| {
+        // Only what was received here: nothing else is Boxcar's to hand on.
+        let entries: Vec<Entry> = ids
+            .iter()
+            .filter_map(|&id| screen.shelf_entry(id))
+            .filter(|e| !e.sent)
+            .collect();
+        if entries.is_empty() {
+            return Err(UNLISTED.to_owned());
+        }
+        device.hand_to(&entries, app)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn bridge_get_app(screen: App<'_>, device: Dev<'_>, app: Partner) -> Result<(), String> {
+    away(screen, device, move |_, device| device.get_app(app)).await?
+}
+
 const UNLISTED: &str = "That is not on the shelf any more.";
 
 #[tauri::command]
@@ -270,6 +379,9 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
         bridge_shelf_open,
         bridge_shelf_show,
         bridge_shelf_remove,
+        bridge_take_shared,
+        bridge_hand_to,
+        bridge_get_app,
         bridge_start,
         bridge_pause,
         bridge_stop,

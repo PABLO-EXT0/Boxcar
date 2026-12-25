@@ -43,6 +43,8 @@ export function noBackend(): Backend {
     shelfOpen: notYet,
     shelfShow: notYet,
     shelfRemove: notYet,
+    handTo: notYet,
+    getApp: notYet,
     setSetting: notYet,
   };
 }

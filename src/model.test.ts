@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { noBackend } from "./backend/none";
 import { demoBackend } from "./demo/demo";
-import { ago, shortBy, size, timeLeft, totals } from "./model";
+import { ago, shortBy, size, takers, timeLeft, totals } from "./model";
 
 describe("words", () => {
   it("says nothing about time without a measured speed", () => expect(timeLeft(1e9, null)).toBe(""));
@@ -41,4 +41,19 @@ it("says when in plain words", () => {
   expect(ago(at(2026, 11, 23, 23) / 1000, now)).toBe("yesterday 23:05");
   expect(ago(at(2026, 11, 3, 18) / 1000, now)).toBe("3 Dec 18:05");
   expect(ago(at(2025, 0, 1, 0) / 1000, now)).toBe("1 Jan 2025 00:05");
+});
+
+describe("who can take a received entry", () => {
+  const row = (kind: "photo" | "video" | "doc", more = {}) => ({ id: 1, name: "a", kind, folder: false, files: 1, bytes: 1, time: 0, sent: false, with: "phone" as const, there: true, open: true, show: true, note: null, ...more });
+  it("offers only apps that can use it", () => {
+    expect(takers(row("video"), "phone")).toEqual(["vidsize", "sleeve"]);
+    expect(takers(row("photo"), "phone")).toEqual(["sleeve"]);
+    expect(takers(row("photo"), "computer")).toEqual([]);
+    expect(takers(row("doc"), "phone")).toEqual([]);
+    expect(takers(row("doc", { folder: true }), "computer")).toEqual(["vidsize"]);
+  });
+  it("leaves out what was sent or is gone", () => {
+    expect(takers(row("video", { sent: true }), "phone")).toEqual([]);
+    expect(takers(row("video", { there: false }), "phone")).toEqual([]);
+  });
 });
