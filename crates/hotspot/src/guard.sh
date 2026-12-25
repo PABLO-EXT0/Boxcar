@@ -167,10 +167,12 @@ CONF
 # Channels 36 to 48 are the 5 GHz ones that nearly every country allows indoors
 # with no radar check. Widest first; hostapd refuses what the card or the
 # country setting does not allow, and then the next is tried.
+# MAX-A-MPDU-LEN-EXP7: hostapd announces only the extras listed here. Without
+# this one the phone may pack no more than 8 KB into each burst it sends.
 start_hostapd() {
     ht='ht_capab=[HT40+]'
     short='ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
-vht_capab=[SHORT-GI-80]'
+vht_capab=[SHORT-GI-80][MAX-A-MPDU-LEN-EXP7]'
     ac='ieee80211ac=1
 vht_oper_chwidth=1
 vht_oper_centr_freq_seg0_idx=42'
@@ -185,6 +187,10 @@ $ax" && return
     done
     run_hostapd "$1" "$2" a 36 "$short
 $ac" && return
+    # A card that refuses one of the extras still gets 802.11ax without them.
+    run_hostapd "$1" "$2" a 36 "$ht
+$ac
+$ax" && return
     run_hostapd "$1" "$2" a 36 "$ht
 $ac" && return
     run_hostapd "$1" "$2" a 36 "$ht" && return
