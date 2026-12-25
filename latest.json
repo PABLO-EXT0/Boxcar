@@ -1,20 +1,20 @@
 {
-  "version": "0.1.2",
-  "notes": "- Merge pull request #5 from PABLO-EXT0/claude/project-thread-mbta42 (7f12f58)\n- fix: a comment that stopped the Android build (fa3cb47)\n- fix: review findings (system bar colours, leave before hosting, phone Open allowlist, exit during a join) (02e2e81)\n- chore: number this release 0.1.2 (07f8827)\n- chore: version 0.2.0; docs for the shelf (882c168)\n- chore(linux): give the packages the Utility category (87df0d5)\n- feat(ui): a dark look only, on every platform (a816d85)\n- feat(ui): a Shelf screen for what was sent and received (0dec352)\n- feat(app): open and reveal shelf entries, safely, on computers and Android (15a0e97)\n- feat(screen): keep a shelf of what was sent and received (b4c1514)",
-  "pub_date": "2026-12-24T20:16:01Z",
+  "version": "0.1.3",
+  "notes": "- Merge pull request #6 from PABLO-EXT0/claude/project-thread-xfj94w (b434047)\n- feat(engine): receive the next file while the last one is stored (1e868ad)\n- feat(hotspot): let the phone send long bursts to the laptop's network (0.1.3) (b455017)\n- Merge pull request #5 from PABLO-EXT0/claude/project-thread-mbta42 (7f12f58)\n- fix: a comment that stopped the Android build (fa3cb47)\n- fix: review findings (system bar colours, leave before hosting, phone Open allowlist, exit during a join) (02e2e81)\n- chore: number this release 0.1.2 (07f8827)\n- chore: version 0.2.0; docs for the shelf (882c168)\n- chore(linux): give the packages the Utility category (87df0d5)\n- feat(ui): a dark look only, on every platform (a816d85)",
+  "pub_date": "2026-12-25T12:18:12Z",
   "platforms": {
     "linux-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.2/Boxcar_0.1.2_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3Tll4NEpsMHYvYVNHUEZFa1NiTXk2OWpLd01ucHgxUVdxYk1OUitSY3RzK05CVjNqUncveWpjSzlDNzZyWStnYlR3a3BSMmZVR0RHSkppTktPeWxZUHdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTQzMzYwCWZpbGU6Qm94Y2FyXzAuMS4yX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC4xLjIKNXh2dWpaWUtTdWIrMjc0cEN5U2VFV2dNVEJwYXF3TzhwNEFmWjVUbWp6ZHpUNWVlUVdCZEtBRkRVZjRTcmM0aXo0OHFHYS9xd3ZlRFZsWWRPNHNwQnc9PQo="
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.3/Boxcar_0.1.3_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmFCNGZGeHhIOXdpUWFrMDNpMjYxT2FNaVZNazlybG4rNGVCREhseE0yWnBjUDJ4eDZleWkwcEFPanF0dVZ5bEcwaWsxR2lTSC9taXBRRUQ2dUh4YXdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjAxMDkxCWZpbGU6Qm94Y2FyXzAuMS4zX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC4xLjMKL3lmT095YXoxanNobmIrdjVTQzBhbDFYbXh5a2QzWmtMZDVXRzBYbEZwcFBEQi9qa0puVUhjcXlMQkNsMlNWY2lIQTZ2MVhQTElUZThYT2NiRDRHQUE9PQo="
     },
     "windows-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.2/Boxcar_0.1.2_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TlUrb3l4blZ4QU9TVktBK0tSZHlhbXhWTjg1SWNocWZoeGUvMkdyeEk2eklYTDRXVUNXTWoyNFdCdFRFcExXcWRiRmFUcVZpNU5CczZiNnBJR3RQRVFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTQzMzYwCWZpbGU6Qm94Y2FyXzAuMS4yX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMgpiSU1TaGlZclRVVUVSMkYrNUJySmMvakI0ZWc5OWkraXE2Nld5Y0VETlpPZHRhaFZNQ1Njc3RJWGd0ZXhRSGs2NmhoNnF0UjBRU1lFRy85cE5NTlRDZz09Cg=="
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.3/Boxcar_0.1.3_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmZCYm1SZ1FzWlpWcGd2U2VLUjJKdENjODZTelR6ZFFGNXhDdUJpZW93TWVjWmNxK1dJbnBaODBYVHV4elJDdlc3TEZ0c2FVSi84M1FwRjVaVUo1OVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjAxMDkxCWZpbGU6Qm94Y2FyXzAuMS4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuMwphLythNEI5SHRZelZYcnNsdFpxS1huMlZlcFk2Rm9Nd29mcUxyb3NJRVdDd0piUEJLZSswZUNXUHZjRlZDNWxXekJyTkp4eno2M0FDRFR2Mi83eHpCZz09Cg=="
     },
     "android-aarch64": {
-      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.2/Boxcar-0.1.2-android-arm64.apk",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmJXV0o3SklVT2xFc2NYd3lVTmFuTFI4ajk2dWdWZUZ6T1c0Nm5MQm1adThvMnQ2THlySE1JaWNXZDROQmM1b2FQQStvL3FFOEhDVEZwN3BmcTUxcVFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTQzMzYxCWZpbGU6Qm94Y2FyLTAuMS4yLWFuZHJvaWQtYXJtNjQuYXBrCXZlcnNpb246MC4xLjIKS0drYWRnNkFmR3FVWm1oWGFrTCt3NXlnRDVCNjZYMlVtbHRBMng5OFBNMlY0MENBQWFxckxjRnZvblE3RStCSHppNytZekpvbERQakhLUmpmdXA1REE9PQo=",
-      "sha256": "ae2e9cc337c054b4d1fcfaaf36a51c474e8ee5994228958c969d01da3bab4095"
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.3/Boxcar-0.1.3-android-arm64.apk",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TllCOE9vMmVUU09BYUVwbHFtN3RXcTBzbXR0MldKOGtnVjdXdVR5c1RPWW11ZWZJMlBLVFBBNlVZc2ZCVVhNbHhZa01hb2RXMnlPR3VVeitCdWI1cWdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjAxMDkxCWZpbGU6Qm94Y2FyLTAuMS4zLWFuZHJvaWQtYXJtNjQuYXBrCXZlcnNpb246MC4xLjMKUDE4dU9sclJyZUNLU2dRc3dUQ1N1OCtoWUJJbitPZmU1b3J6SlVFVW1UZ3ZHVjZJeWZNNXFrS1hCa1RITGZpNlI2ZFFUVnc4NzRTYmdCUHlNc3hJQUE9PQo=",
+      "sha256": "1251714dd0ec0644ebd029a0690852be0c9d8215fb32971eb3d03f1dda2d9bc7"
     }
   }
 }
