@@ -12,7 +12,7 @@ use tokio::time::{interval, timeout, Instant, MissedTickBehavior};
 
 use crate::job::{Job, Manifest};
 use crate::progress::Progress;
-use crate::recv::Receiving;
+use crate::recv::{Receiving, Stored, Storing};
 use crate::send::Sending;
 use crate::store::{Sink, Source};
 use crate::wire::{self, In, Msg, Out, VERSION};
@@ -222,7 +222,12 @@ impl Session {
             };
             let why = engine.run(cmd_rx, in_rx).await;
             reader.abort();
-            let Engine { ctx, role, .. } = engine;
+            let Engine { ctx, mut role, .. } = engine;
+            // Let a file that is being stored finish and be noted, so that
+            // carrying on does not fetch it again.
+            if let Role::Receiving(r) = &mut role {
+                r.settle(&ctx).await;
+            }
             drop(role);
             let Ctx { out, events, .. } = ctx;
             drop(out);
@@ -302,6 +307,14 @@ async fn job_changed(rx: Option<&mut watch::Receiver<u64>>) {
     }
 }
 
+async fn storing_done(storing: Option<&mut Storing>) -> Stored {
+    match storing {
+        // Safe to drop half way: the task goes on and is asked again.
+        Some(s) => (&mut s.task).await,
+        None => std::future::pending().await,
+    }
+}
+
 impl Engine {
     async fn run(
         &mut self,
@@ -316,9 +329,10 @@ impl Engine {
         let mut tick = interval(self.ctx.config.progress);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            let (can_send, watcher) = match &mut self.role {
-                Role::Sending(s) => (s.can_send(), Some(&mut s.changes)),
-                _ => (false, None),
+            let (can_send, watcher, storing) = match &mut self.role {
+                Role::Sending(s) => (s.can_send(), Some(&mut s.changes), None),
+                Role::Receiving(r) => (false, None, r.storing.as_mut()),
+                Role::Idle => (false, None, None),
             };
             tokio::select! {
                 // Data comes after the rare events, which it would otherwise starve.
@@ -338,6 +352,13 @@ impl Engine {
                         Role::Sending(s) => s.report(&self.ctx, now),
                         Role::Receiving(r) => r.report(&self.ctx, now),
                         Role::Idle => {}
+                    }
+                }
+                done = storing_done(storing) => {
+                    if let Role::Receiving(r) = &mut self.role {
+                        if !r.stored(&self.ctx, done).await {
+                            self.role = Role::Idle;
+                        }
                     }
                 }
                 frame = incoming.recv() => {

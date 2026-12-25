@@ -5,6 +5,7 @@ use std::io::{self, Seek, SeekFrom};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 
 use crate::job::{check_manifest, FileInfo, FileStatus, Manifest};
@@ -31,6 +32,15 @@ struct Current {
     hasher: blake3::Hasher,
 }
 
+/// How storing a file ended, with the name it was saved under.
+pub(crate) type Stored = Result<io::Result<String>, JoinError>;
+
+/// A checked file on its way to being stored, while the next one arrives.
+pub(crate) struct Storing {
+    id: u32,
+    pub task: JoinHandle<io::Result<String>>,
+}
+
 pub(crate) struct Receiving {
     transfer: String,
     expected: usize,
@@ -43,6 +53,8 @@ pub(crate) struct Receiving {
     started: bool,
     paused: bool,
     current: Option<Current>,
+    /// At most one, so files are stored in the order they arrived.
+    pub storing: Option<Storing>,
     meter: Meter,
 }
 
@@ -78,6 +90,7 @@ impl Receiving {
             started: false,
             paused: false,
             current: None,
+            storing: None,
             meter: Meter::default(),
         })
     }
@@ -177,10 +190,13 @@ impl Receiving {
             return Err("the sender did not wait".into());
         }
         match msg {
-            Msg::Begin { id, offset } => self.begin(ctx, id, offset).await?,
+            Msg::Begin { id, offset } => return self.begin(ctx, id, offset).await,
             Msg::End { id, hash } => return Ok(self.end(ctx, id, hash).await),
             Msg::Abort { id, reason } => {
                 self.info(id)?;
+                if !self.settle_if(ctx, id).await {
+                    return Ok(false);
+                }
                 self.drop_file(ctx, id).await;
                 if self.status[id as usize] == FileStatus::Pending {
                     self.status[id as usize] = FileStatus::Failed;
@@ -191,6 +207,9 @@ impl Receiving {
                 let mut removed = Vec::new();
                 for id in ids {
                     self.info(id)?;
+                    if !self.settle_if(ctx, id).await {
+                        return Ok(false);
+                    }
                     if self.status[id as usize] == FileStatus::Pending {
                         self.drop_file(ctx, id).await;
                         self.status[id as usize] = FileStatus::Removed;
@@ -205,6 +224,9 @@ impl Receiving {
                 ctx.event(Event::Paused(paused));
             }
             Msg::Finish { stopped } => {
+                if !self.settle(ctx).await {
+                    return Ok(false);
+                }
                 self.finish(ctx, stopped).await;
                 return Ok(false);
             }
@@ -386,7 +408,10 @@ impl Receiving {
         }
     }
 
-    async fn begin(&mut self, ctx: &Ctx, id: u32, offset: u64) -> Result<(), String> {
+    async fn begin(&mut self, ctx: &Ctx, id: u32, offset: u64) -> Result<bool, String> {
+        if !self.settle_if(ctx, id).await {
+            return Ok(false);
+        }
         if offset > self.info(id)?.size || self.status[id as usize] == FileStatus::Done {
             return Err("bad resume point".into());
         }
@@ -422,7 +447,7 @@ impl Receiving {
             }
             Err(e) => self.bad(ctx, id, false, e.to_string()).await,
         }
-        Ok(())
+        Ok(true)
     }
 
     /// `Ok(false)` ends the transfer.
@@ -450,6 +475,7 @@ impl Receiving {
             }
             Ok((_, Err(e))) if out_of_space(&e) => {
                 // Both sides go idle; anything still in flight is ignored.
+                self.settle(ctx).await;
                 self.halt(ctx, &e);
                 return Ok(false);
             }
@@ -459,7 +485,9 @@ impl Receiving {
         Ok(true)
     }
 
-    /// Checks and stores a finished file. `false` ends the transfer.
+    /// Checks a finished file and starts storing it. Storing can take a while
+    /// (the phone copies the file to shared storage), so it runs beside the
+    /// next file's arrival. `false` ends the transfer.
     async fn end(&mut self, ctx: &Ctx, id: u32, hash: [u8; 32]) -> bool {
         let Some(mut cur) = self.current.take() else {
             return true;
@@ -482,10 +510,13 @@ impl Receiving {
             .await;
             return true;
         }
+        if !self.settle(ctx).await {
+            return false;
+        }
         let sink = ctx.sink.clone();
         let part = self.part(id);
         let transfer = self.transfer.clone();
-        let stored = blocking(move || {
+        let task = tokio::task::spawn_blocking(move || {
             cur.part.sync()?;
             drop(cur);
             let saved = sink.commit(&part, &info.path, info.mtime)?;
@@ -501,9 +532,34 @@ impl Receiving {
             // The file is stored. Failing to note it only risks a second copy.
             let _ = sink.journal_append(&transfer, &line);
             Ok(saved)
-        })
-        .await;
-        match stored {
+        });
+        self.storing = Some(Storing { id, task });
+        true
+    }
+
+    /// Waits for the file being stored, if any. `false` ends the transfer.
+    pub async fn settle(&mut self, ctx: &Ctx) -> bool {
+        let Some(storing) = &mut self.storing else {
+            return true;
+        };
+        let done = (&mut storing.task).await;
+        self.stored(ctx, done).await
+    }
+
+    async fn settle_if(&mut self, ctx: &Ctx, id: u32) -> bool {
+        if self.storing.as_ref().is_some_and(|s| s.id == id) {
+            return self.settle(ctx).await;
+        }
+        true
+    }
+
+    /// Takes the result of the file that was being stored. `false` ends the
+    /// transfer.
+    pub async fn stored(&mut self, ctx: &Ctx, done: Stored) -> bool {
+        let Some(Storing { id, .. }) = self.storing.take() else {
+            return true;
+        };
+        match done.map_err(io::Error::other).and_then(|saved| saved) {
             Ok(saved) => {
                 self.status[id as usize] = FileStatus::Done;
                 ctx.msg(Msg::Stored {
@@ -519,7 +575,9 @@ impl Receiving {
                 self.halt(ctx, &e);
                 return false;
             }
-            Err(e) => self.bad(ctx, id, false, e.to_string()).await,
+            Err(e) => {
+                self.bad(ctx, id, false, e.to_string()).await;
+            }
         }
         true
     }
@@ -573,6 +631,9 @@ impl Receiving {
                 p.files_done += 1;
                 p.bytes_done += f.size;
             }
+        }
+        if let Some(s) = &self.storing {
+            p.bytes_done += self.manifest.files[s.id as usize].size;
         }
         p.bytes_done += p.current.map_or(0, |c| c.1);
         p.bytes_per_sec = if self.paused {

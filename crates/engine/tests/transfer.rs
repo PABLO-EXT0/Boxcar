@@ -517,3 +517,109 @@ async fn twenty_gigabytes_through_forced_drops() {
         [(SIZE, job.manifest().files[0].path.clone())]
     );
 }
+
+/// A store that is slow, or fails, at putting file 0 in its place.
+struct Commits {
+    inner: StdStore,
+    gate: Gate,
+    fail: Option<std::io::ErrorKind>,
+}
+
+impl Source for Commits {
+    fn open(&self, key: &std::path::Path) -> std::io::Result<Box<dyn SourceFile>> {
+        self.inner.open(key)
+    }
+}
+
+impl Sink for Commits {
+    fn free_space(&self) -> std::io::Result<Option<u64>> {
+        self.inner.free_space()
+    }
+    fn part_len(&self, id: &PartId) -> std::io::Result<u64> {
+        self.inner.part_len(id)
+    }
+    fn open_part(&self, id: &PartId) -> std::io::Result<Box<dyn PartFile>> {
+        self.inner.open_part(id)
+    }
+    fn commit(&self, id: &PartId, path: &[String], mtime: Option<u64>) -> std::io::Result<String> {
+        if id.file == 0 {
+            self.gate.wait();
+            if let Some(kind) = self.fail {
+                return Err(kind.into());
+            }
+        }
+        self.inner.commit(id, path, mtime)
+    }
+    fn discard(&self, id: &PartId) -> std::io::Result<()> {
+        self.inner.discard(id)
+    }
+    fn journal_read(&self, t: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.journal_read(t)
+    }
+    fn journal_append(&self, t: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.journal_append(t, bytes)
+    }
+}
+
+fn three(d: &Dirs) -> Job {
+    for i in 0..3 {
+        write(&d.src, &format!("T/{i}.bin"), &content(i, 300_000));
+    }
+    Job::from_paths(&[d.src.join("T")]).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_file_arrives_while_one_is_still_being_stored() {
+    let d = dirs();
+    let job = three(&d);
+    let gate = Gate::default();
+    let sink = Arc::new(Commits {
+        inner: StdStore::new(&d.dst),
+        gate: gate.clone(),
+        fail: None,
+    });
+    let (mut send, mut recv) = pair(&d.a, &sink, Fault::None, config());
+    send.handle.send(job);
+    // File 0 cannot be stored yet, so this only happens if nothing waits for it.
+    recv.until(|e| matches!(e, Event::FileStarted { id: 1, .. }))
+        .await;
+    gate.open();
+    assert_eq!(send.finished().await.files_done, 3);
+    assert_eq!(recv.finished().await.files_done, 3);
+    assert_eq!(tree(&d.dst), tree(&d.src));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_cannot_be_stored_fails_alone_or_stops_a_full_disk() {
+    use std::io::ErrorKind;
+    for kind in [ErrorKind::PermissionDenied, ErrorKind::StorageFull] {
+        let d = dirs();
+        let job = three(&d);
+        let gate = Gate::default();
+        let sink = Arc::new(Commits {
+            inner: StdStore::new(&d.dst),
+            gate: gate.clone(),
+            fail: Some(kind),
+        });
+        let (mut send, mut recv) = pair(&d.a, &sink, Fault::None, config());
+        send.handle.send(job);
+        recv.until(|e| matches!(e, Event::FileStarted { id: 1, .. }))
+            .await;
+        gate.open();
+        if kind == ErrorKind::StorageFull {
+            let seen = send.until(is_end).await;
+            assert!(matches!(
+                seen.last(),
+                Some(Event::Refused {
+                    why: Refusal::NoSpace { .. },
+                    ..
+                })
+            ));
+        } else {
+            let summary = send.finished().await;
+            assert_eq!((summary.files_done, summary.files_failed), (2, 1));
+            assert_eq!(recv.finished().await.files_failed, 1);
+            assert_eq!(parts(&d.dst), 0);
+        }
+    }
+}
