@@ -6,6 +6,7 @@ import android.graphics.drawable.LayerDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
+import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
@@ -22,6 +23,15 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge(bars, bars)
     super.onCreate(savedInstanceState)
     keepClearOfSystemBars()
+  }
+
+  // An app's screen, not a web page: no edge stretch, side bars or zoom. Lists still scroll.
+  override fun onWebViewCreate(webView: WebView) {
+    super.onWebViewCreate(webView)
+    webView.overScrollMode = View.OVER_SCROLL_NEVER
+    webView.isVerticalScrollBarEnabled = false
+    webView.isHorizontalScrollBarEnabled = false
+    webView.settings.setSupportZoom(false)
   }
 
   // The WebView does not reliably report env(safe-area-inset-*), so the view that

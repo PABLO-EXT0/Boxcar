@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "boxcar"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "base64 0.22.1",
  "boxcar-engine",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "boxcar-engine"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "fs4 0.13.1",
@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "boxcar-hotspot"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "getrandom 0.3.4",
  "thiserror 2.0.23",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "boxcar-pairing"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "boxcar-engine",
  "rand_core 0.6.4",
@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "boxcar-screen"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "blake3",
  "boxcar-engine",
@@ -4255,7 +4255,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-files"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "fs4 1.1.1",
  "serde",
@@ -4291,7 +4291,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-link"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
