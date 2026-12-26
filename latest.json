@@ -1,20 +1,20 @@
 {
-  "version": "0.1.4",
-  "notes": "- Merge pull request #7 from PABLO-EXT0/claude/project-thread-8d6snu (1a673d1)\n- fix: keep shared files and picks that did not go through; keep the hand-over's command line short (83e0ea9)\n- feat: hand received files to VidSize and Sleeve, and take files from other apps (0.1.4) (34fde53)\n- Merge pull request #6 from PABLO-EXT0/claude/project-thread-xfj94w (b434047)\n- feat(engine): receive the next file while the last one is stored (1e868ad)\n- feat(hotspot): let the phone send long bursts to the laptop's network (0.1.3) (b455017)\n- Merge pull request #5 from PABLO-EXT0/claude/project-thread-mbta42 (7f12f58)\n- fix: a comment that stopped the Android build (fa3cb47)\n- fix: review findings (system bar colours, leave before hosting, phone Open allowlist, exit during a join) (02e2e81)\n- chore: number this release 0.1.2 (07f8827)",
-  "pub_date": "2026-12-25T15:27:06Z",
+  "version": "0.1.5",
+  "notes": "- Merge pull request #8 from PABLO-EXT0/claude/project-thread-qdtipt (ee1c3be)\n- chore: update lock file for 0.1.5 (22ea30e)\n- fix(android): make the screen behave like an app and use Boxcar's notification icon; 0.1.5 (7781180)\n- Merge pull request #7 from PABLO-EXT0/claude/project-thread-8d6snu (1a673d1)\n- fix: keep shared files and picks that did not go through; keep the hand-over's command line short (83e0ea9)\n- feat: hand received files to VidSize and Sleeve, and take files from other apps (0.1.4) (34fde53)\n- Merge pull request #6 from PABLO-EXT0/claude/project-thread-xfj94w (b434047)\n- feat(engine): receive the next file while the last one is stored (1e868ad)\n- feat(hotspot): let the phone send long bursts to the laptop's network (0.1.3) (b455017)\n- Merge pull request #5 from PABLO-EXT0/claude/project-thread-mbta42 (7f12f58)",
+  "pub_date": "2026-12-26T00:44:03Z",
   "platforms": {
     "linux-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.4/Boxcar_0.1.4_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TlJWM0l0Y0NIbTVkNXNqWjB6ODJVdlYzVytBOFFETnpHam92WVZFMXpJL0F1TkQ5cU9WaGFxUk84ZFZWVC91MDJqMzlRMEk5WTNpOEFhZy9Na3NBWUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjEyNDI1CWZpbGU6Qm94Y2FyXzAuMS40X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC4xLjQKWEl6RUpWOTVHR2Iyczg2eWthS3VoWEVtTTRiR3Q4eG1XVEhDY1pMZlNHN0FRV2ZpV0hDcGxnaW9PbmdIdjNtajdmdFAyaEo4K0w4WEQvZDlHNGNmQUE9PQo="
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.5/Boxcar_0.1.5_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmFiUGFnRGsrbjM3dG5hVlFYSGpMaTJFSEsyZ1paYVBCeDJ4MU1LaUdOdlIzVjk5RCtQTHZYeUFjcXFyRmNKQkk5Vng0cWtvVERYSENQbGZyaFdoRWdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjQ1ODQyCWZpbGU6Qm94Y2FyXzAuMS41X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MC4xLjUKSnJvQVFFaHM1TjBoRTF3YzlQc0w3dURXYnNURTdqWXM0cGZPK2gvMnNoS0VQZC8yNVlYM0F2NEFZdmg4QXRiUHY1bm5LZnRpREkxaUtxOGJwZmpnQWc9PQo="
     },
     "windows-x86_64": {
-      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.4/Boxcar_0.1.4_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TlZSK1lwWitXZWtlYWlNL3pPbHloanFFejRGazdXWDlFcVdLVXI2L1pKNU9WQlFiR2hTWVRPd0lKZ3NNOVkvV2F1TnptY3pLNHNzVnVmQmJONXlRY0EwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjEyNDI2CWZpbGU6Qm94Y2FyXzAuMS40X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuNApYNHFVdE9FV0lzUXNqUzVRVUpQY1pDU0U0Z3F5M2FGMDAzVHVqQzZPQjhXMVA5V1lXbkZQdkRJcEtlYnNVWDBxRHlibVhVNEM5R29YaVZHdHg1UmlCUT09Cg=="
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.5/Boxcar_0.1.5_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TlozcXN2dG9KWndFcXdtZ21hdXJzbVVIakwxaGsrYmNxenR3bXMweVJQWUMvU08rbUJTWTdkdlpSNXllTFZzenBDRkJIUjNodUhxQ1RIazF6di95b0FVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjQ1ODQzCWZpbGU6Qm94Y2FyXzAuMS41X3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjEuNQpoRG9PNHhSWmVIWWdlS2RBdUQ1dnNNdHo0ekFjMWdzNm05aWVHbTlWVnBrUFNVRHJSTWJnT1hyWmR0c3ZYTTZSaVAyb2lldWR5TG9sT0cxQmFyVXZDdz09Cg=="
     },
     "android-aarch64": {
-      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.4/Boxcar-0.1.4-android-arm64.apk",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TmF2Vy83ZVlWN2d5VTJ4d0x5VmFSajJZRzRrWTZqYzB2MlErZzFlV3lnRVUzcis0cWlRT0VXMTJ5WEwvcEhYVFVpdXJWeHFNSTByWFNqSXF4Z3ZsM1FBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjEyNDI2CWZpbGU6Qm94Y2FyLTAuMS40LWFuZHJvaWQtYXJtNjQuYXBrCXZlcnNpb246MC4xLjQKR1ZKUlpBTjc5L1g0YWVyVXJ4OG55RUdzZWQ0dGpocmhwMk1mcUdHcXBzeEhTRkNEekRpSnFZc0ZwQ3Y2WDZDTjVJc095UFM5TmdyR3V6bmt1Ym0wRGc9PQo=",
-      "sha256": "829330efe78481c81830ac3eaa5237f0444137a701e151bfcc0d75b32ee165cf"
+      "url": "https://github.com/PABLO-EXT0/Boxcar/releases/download/boxcar-v0.1.5/Boxcar-0.1.5-android-arm64.apk",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTdjI4TDVGTHp3TlFJenVJZWZXQTUwWlN0aWYxeFowS0cxT1dSbFJDYUZmOHlCQjNzS3RnQmI0elZHaTEya2tqd3d2dVluR2EyZnRPY2h2bnNMOGcyZTdGR2ZJUjIxTEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjQ1ODQzCWZpbGU6Qm94Y2FyLTAuMS41LWFuZHJvaWQtYXJtNjQuYXBrCXZlcnNpb246MC4xLjUKRDdQU0czUG9mWDF3L005Rm9aS0tZdE1haUk5UkY2SEYrWXp1RWNPRS8xa3U3ODA4QUEvMzFMdmJIVmxxYTQ5cFlMUnBuMVBITU5scEJQTEhySy96REE9PQo=",
+      "sha256": "5311e5194edcd8c39048391e76db0b4e621e9c71de0ca889b76061b0f6eb766f"
     }
   }
 }
