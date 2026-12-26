@@ -137,7 +137,7 @@ class TransferService : Service() {
         private fun notification(context: Context): Notification {
             val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
             val builder = Notification.Builder(context, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_upload)
+                .setSmallIcon(R.drawable.ic_stat_boxcar)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
