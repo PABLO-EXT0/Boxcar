@@ -39,7 +39,7 @@ impl<R: Runtime, T: Manager<R>> LinkExt<R> for T {
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
-    // Commands not listed here (the listener and permission ones) go to Kotlin.
+    // Commands not listed here (scan, the listener and permission ones) go to Kotlin.
     Builder::new("link")
         .invoke_handler(tauri::generate_handler![
             commands::join,

@@ -391,6 +391,18 @@
           "markdownDescription": "Denies the request_permissions command without any pre-configured scope."
         },
         {
+          "description": "Enables the scan command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-scan",
+          "markdownDescription": "Enables the scan command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the scan command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-scan",
+          "markdownDescription": "Denies the scan command without any pre-configured scope."
+        },
+        {
           "description": "Enables the status command without any pre-configured scope.",
           "type": "string",
           "const": "allow-status",
@@ -415,10 +427,10 @@
           "markdownDescription": "Denies the unhost command without any pre-configured scope."
         },
         {
-          "description": "Join or host the direct link, and hear what happens to it.\n#### This default permission set includes:\n\n- `allow-join`\n- `allow-leave`\n- `allow-status`\n- `allow-host`\n- `allow-unhost`\n- `allow-host-status`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-check-permissions`\n- `allow-request-permissions`",
+          "description": "Join or host the direct link, hear what happens to it, and scan its QR code.\n#### This default permission set includes:\n\n- `allow-join`\n- `allow-leave`\n- `allow-status`\n- `allow-host`\n- `allow-unhost`\n- `allow-host-status`\n- `allow-scan`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-check-permissions`\n- `allow-request-permissions`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Join or host the direct link, and hear what happens to it.\n#### This default permission set includes:\n\n- `allow-join`\n- `allow-leave`\n- `allow-status`\n- `allow-host`\n- `allow-unhost`\n- `allow-host-status`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-check-permissions`\n- `allow-request-permissions`"
+          "markdownDescription": "Join or host the direct link, hear what happens to it, and scan its QR code.\n#### This default permission set includes:\n\n- `allow-join`\n- `allow-leave`\n- `allow-status`\n- `allow-host`\n- `allow-unhost`\n- `allow-host-status`\n- `allow-scan`\n- `allow-register-listener`\n- `allow-remove-listener`\n- `allow-check-permissions`\n- `allow-request-permissions`"
         }
       ]
     }
