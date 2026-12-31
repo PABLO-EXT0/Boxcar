@@ -13,8 +13,8 @@ use boxcar_hotspot::join::{Joined, Joiner};
 use boxcar_hotspot::Hotspot;
 use boxcar_pairing::{Store, DEFAULT_PORT};
 use boxcar_screen::{DeviceKind, Entry, Network, Partner, Platform, Redial, Screen, Side};
-use tauri::{AppHandle, Manager};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
 use tauri_plugin_files::{FilesExt, Picked};
 use tokio::net::{TcpSocket, TcpStream};
 
@@ -326,18 +326,12 @@ async fn stop_network() -> Result<(), String> {
 
 impl Device for Computer {
     fn pick(&self, folders: bool) -> Result<Picked, String> {
-        let dialog = self.app.dialog().file();
-        let chosen = if folders {
-            dialog.blocking_pick_folders()
-        } else {
-            dialog.blocking_pick_files()
-        };
-        let paths: Vec<_> = chosen
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|p| p.into_path().ok())
-            .collect();
-        list(&self.app, &paths)
+        choose(&self.app, self.app.dialog().file(), folders)
+    }
+
+    fn pick_in(&self, folders: bool, folder: &Path) -> Result<Picked, String> {
+        let dialog = self.app.dialog().file().set_directory(folder);
+        choose(&self.app, dialog, folders)
     }
 
     fn host(&self, screen: Arc<Screen>) -> Task {
@@ -438,6 +432,25 @@ impl Device for Computer {
     fn get_app(&self, partner: Partner) -> Result<(), String> {
         reveal::browse(neighbours::page(partner))
     }
+}
+
+/// Shows the picker and reads what was chosen.
+fn choose(
+    app: &AppHandle,
+    dialog: FileDialogBuilder<Wry>,
+    folders: bool,
+) -> Result<Picked, String> {
+    let chosen = if folders {
+        dialog.blocking_pick_folders()
+    } else {
+        dialog.blocking_pick_files()
+    };
+    let paths: Vec<_> = chosen
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|p| p.into_path().ok())
+        .collect();
+    list(app, &paths)
 }
 
 fn list(app: &AppHandle, paths: &[PathBuf]) -> Result<Picked, String> {

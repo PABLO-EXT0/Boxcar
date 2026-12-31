@@ -53,6 +53,9 @@ body.over::after{content:"Drop them in";position:fixed;inset:14px;border:5px das
 @media(max-width:700px){#word{font-size:14px;white-space:nowrap}}
 @media(max-width:700px){#plain .dev{width:170px}#plain .dev.phone{width:120px}}
 
+/* drives in the add sheet */
+#sheet .drives li{flex-wrap:wrap}.drives div{flex-basis:120px!important}#sheet .drives small{overflow-wrap:anywhere}.drives .acts{margin:0 0 0 auto}
+
 /* the shelf */
 #sheet .shelf li{align-items:flex-start;padding:12px 0}#sheet .shelf .off .k,#sheet .shelf .off b{opacity:.6}#sheet .shelf .why{margin-top:2px;font-weight:700}
 .shelf .acts{flex-wrap:wrap;align-items:center}

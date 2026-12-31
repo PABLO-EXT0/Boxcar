@@ -3,6 +3,7 @@
 //! behind [`Device`].
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -10,6 +11,8 @@ use boxcar_screen::{Chosen, DeviceKind, Entry, Kind, Partner, Screen, View};
 use serde::{Deserialize, Serialize};
 use tauri::{Runtime, State};
 use tauri_plugin_files::Picked;
+
+use crate::drives::{self, Drive};
 
 /// What a joining device needs to reach the host.
 #[derive(Clone, Deserialize)]
@@ -95,6 +98,14 @@ pub struct Row {
 pub trait Device: Send + Sync + 'static {
     /// Asks for files, or for folders. Blocks for as long as the person likes.
     fn pick(&self, folders: bool) -> Result<Picked, String>;
+    /// Drives to offer as places to pick from. May block.
+    fn drives(&self) -> Vec<Drive> {
+        drives::mounted()
+    }
+    /// As `pick`, with the picker opened in `folder`.
+    fn pick_in(&self, folders: bool, _folder: &Path) -> Result<Picked, String> {
+        self.pick(folders)
+    }
     /// Starts a Wi-Fi network and waits on it for the other device.
     fn host(&self, screen: Arc<Screen>) -> Task;
     /// Joins the other device's network. Without `details`, the one joined
@@ -164,11 +175,29 @@ fn bridge_view(screen: App<'_>) -> View {
 }
 
 #[tauri::command]
-async fn bridge_add(screen: App<'_>, device: Dev<'_>, folders: bool) -> Result<u32, String> {
-    let (screen, device) = (Arc::clone(&screen), Arc::clone(&device));
-    tauri::async_runtime::spawn_blocking(move || add_picked(&screen, device.pick(folders)?))
-        .await
-        .map_err(|e| e.to_string())?
+async fn bridge_add(
+    screen: App<'_>,
+    device: Dev<'_>,
+    folders: bool,
+    drive: Option<PathBuf>,
+) -> Result<u32, String> {
+    away(screen, device, move |screen, device| {
+        let picked = match drive {
+            // Only a drive that is mounted now: the page names no other folder.
+            Some(at) if device.drives().iter().any(|d| Path::new(&d.path) == at) => {
+                device.pick_in(folders, &at)?
+            }
+            Some(_) => return Err("That drive is not there any more.".to_owned()),
+            None => device.pick(folders)?,
+        };
+        add_picked(screen, picked)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn bridge_drives(screen: App<'_>, device: Dev<'_>) -> Result<Vec<Drive>, String> {
+    away(screen, device, |_, device| device.drives()).await
 }
 
 #[tauri::command]
@@ -372,6 +401,7 @@ pub fn handler<R: Runtime>() -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + 
     tauri::generate_handler![
         bridge_view,
         bridge_add,
+        bridge_drives,
         bridge_host,
         bridge_connect,
         bridge_disconnect,

@@ -2,7 +2,7 @@
  * Joins the screen to the app: `Snapshot` comes from the Rust side as it is
  * (src-tauri/src/bridge.rs), polled, and every command is one `invoke`.
  */
-import type { Arrived, Backend, Handed, ShelfRow, Snapshot } from "../backend/types";
+import type { Arrived, Backend, Drive, Handed, ShelfRow, Snapshot } from "../backend/types";
 
 export type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -54,9 +54,13 @@ export async function bridgeBackend(invoke: Invoke): Promise<Backend> {
       return () => listeners.delete(listener);
     },
     async add(what) {
-      const skipped = await send<number>("bridge_add", { folders: "pick" in what && what.pick === "folder" });
+      const skipped = await send<number>("bridge_add", {
+        folders: "pick" in what && what.pick === "folder",
+        drive: ("drive" in what && what.drive) || null,
+      });
       if (skipped > 0) throw new Error(`${skipped} could not be read and ${skipped === 1 ? "is" : "are"} not included.`);
     },
+    drives: () => invoke<Drive[]>("bridge_drives"),
     start: () => send("bridge_start"),
     pause: () => send("bridge_pause"),
     stop: () => send("bridge_stop"),

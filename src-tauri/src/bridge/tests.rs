@@ -17,6 +17,7 @@ use tauri_plugin_files::{Picked, PickedFile};
 use tokio::net::TcpStream;
 
 use super::{Details, Device, Status, Task};
+use crate::drives::Drive;
 
 /// Stands in for the pickers and the Wi-Fi: folders from disk, loopback.
 struct Loopback {
@@ -61,6 +62,18 @@ impl Device for Loopback {
             list(path, Vec::new(), &mut files);
         }
         Ok(Picked { files, skipped: 0 })
+    }
+
+    fn drives(&self) -> Vec<Drive> {
+        vec![Drive {
+            name: "storage".into(),
+            path: "/mnt/storage".into(),
+        }]
+    }
+
+    fn pick_in(&self, folders: bool, folder: &Path) -> Result<Picked, String> {
+        assert_eq!(folder, Path::new("/mnt/storage"));
+        self.pick(folders)
     }
 
     fn host(&self, screen: Arc<Screen>) -> Task {
@@ -266,4 +279,27 @@ async fn files_from_other_apps_wait_on_the_train() {
         .call("bridge_hand_to", json!({ "ids": [1], "app": "sleeve" }))
         .await;
     assert!(refused.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_picker_opens_only_on_a_listed_drive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let laptop = App::new(&tmp.path().join("laptop"), Side::Pc, Arc::default());
+    let drives = laptop.call("bridge_drives", json!({})).await.unwrap();
+    assert_eq!(
+        drives,
+        json!([{ "name": "storage", "path": "/mnt/storage" }])
+    );
+
+    fs::write(tmp.path().join("a.txt"), b"a").unwrap();
+    *laptop.device.pick.lock().unwrap() = vec![tmp.path().join("a.txt")];
+    let add = |drive: &str| json!({ "folders": false, "drive": drive });
+    let refused = laptop.call("bridge_add", add("/etc")).await.unwrap_err();
+    assert!(refused.contains("not there"), "{refused}");
+    laptop
+        .call("bridge_add", add("/mnt/storage"))
+        .await
+        .unwrap();
+    let view = laptop.call("bridge_view", json!({})).await.unwrap();
+    assert_eq!(view["lots"].as_array().unwrap().len(), 1);
 }

@@ -11,6 +11,7 @@ use tauri::Manager;
 mod bridge;
 #[cfg(desktop)]
 mod computer;
+mod drives;
 #[cfg(desktop)]
 mod neighbours;
 #[cfg(mobile)]
@@ -27,6 +28,12 @@ use phone as device;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // The AppImage's start script picks a light GTK theme unless the system is
+    // dark. Boxcar is dark only, and so are its file choosers. Set here, before
+    // GTK starts and while there is one thread.
+    #[cfg(target_os = "linux")]
+    std::env::set_var("GTK_THEME", "Adwaita:dark");
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_link::init())
         .plugin(tauri_plugin_files::init());

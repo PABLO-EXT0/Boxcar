@@ -55,7 +55,14 @@ pub fn files_in(args: impl Iterator<Item = PathBuf>, cwd: &Path) -> Vec<PathBuf>
 /// Starts another app without this one's AppImage surroundings, which would
 /// make it load Boxcar's libraries.
 pub fn start(command: &mut Command, app: Partner) -> Result<(), String> {
-    for key in ["APPIMAGE", "APPDIR", "OWD", "ARGV0", "LD_LIBRARY_PATH"] {
+    for key in [
+        "APPIMAGE",
+        "APPDIR",
+        "OWD",
+        "ARGV0",
+        "LD_LIBRARY_PATH",
+        "GTK_THEME",
+    ] {
         command.env_remove(key);
     }
     if let Some(appdir) = std::env::var("APPDIR").ok().filter(|d| !d.is_empty()) {
