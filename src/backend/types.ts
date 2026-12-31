@@ -150,13 +150,22 @@ export interface Snapshot {
   suggestions?: { id: string; name: string; kind: Kind; files: number }[];
 }
 
-export type AddChoice = { pick: "files" | "folder" } | { suggestion: string };
+/** A mounted drive the picker can be opened in. */
+export interface Drive {
+  name: string;
+  path: string;
+}
+
+/** `drive` is the `path` of one of `drives()`. */
+export type AddChoice = { pick: "files" | "folder"; drive?: string } | { suggestion: string };
 
 export interface Backend {
   snapshot(): Snapshot;
   /** Returns the function that unsubscribes. */
   subscribe(listener: () => void): () => void;
   add(what: AddChoice): Promise<void>;
+  /** Mounted drives to pick from. Empty, or left out, where there are none to offer. */
+  drives?(): Promise<Drive[]>;
   /** Files dropped on the window or chosen in a file input. Leave out if the platform cannot take them. */
   drop?(files: File[]): Promise<void>;
   /** Start, or carry on after a pause. */
