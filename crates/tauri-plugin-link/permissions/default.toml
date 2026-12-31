@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "Join or host the direct link, and hear what happens to it."
+description = "Join or host the direct link, hear what happens to it, and scan its QR code."
 permissions = [
   "allow-join",
   "allow-leave",
@@ -9,6 +9,7 @@ permissions = [
   "allow-host",
   "allow-unhost",
   "allow-host-status",
+  "allow-scan",
   "allow-register-listener",
   "allow-remove-listener",
   "allow-check-permissions",

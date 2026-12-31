@@ -20,6 +20,15 @@ On computers `join`, `leave`, `host` and `unhost` fail with `unsupported`.
 While tied, the app cannot reach the internet: check for updates before `join`
 or after `leave`. `tauri android dev` also loses its dev server.
 
+## Scanning
+
+`scan` (from the interface: `invoke("plugin:link|scan")`) opens a camera screen
+and resolves with `{ text }` of the first QR code, or `{}` if the person went
+back. It is [zxing-android-embedded](https://github.com/journeyapps/zxing-android-embedded):
+no network, no Google services. It asks for the camera, and rejects with
+`permission_denied` if refused. The app's manifest lets the scanner turn with
+the phone.
+
 ## Rust
 
 ```rust

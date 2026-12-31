@@ -28,4 +28,10 @@ kotlin {
 
 dependencies {
     implementation(project(":tauri-android"))
+    // For ActivityResult, the scanner's answer.
+    implementation("androidx.activity:activity:1.10.1")
+    // The QR scanner: all on the phone, no Google services.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // The scanner asks for the camera through this and doesn't bring it along itself.
+    implementation("androidx.core:core:1.17.0")
 }

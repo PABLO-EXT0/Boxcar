@@ -1,12 +1,12 @@
 /** The words around the train: top bar, wagon strip, lever and sheets. Shared by the 3D and plain views. */
-import type { Backend, Details, Kind, Partner, Settings, ShelfRow, Snapshot } from "../backend/types";
+import type { Backend, Details, Drive, Kind, Partner, Settings, ShelfRow, Snapshot } from "../backend/types";
 import { formatKey, parseKey, qrText } from "../link";
 import type { Setup, System, Update } from "../bridge/system";
 import { PARTNER, takers, busy, count, ago, here, kindOf, lotBytes, lotFiles, noun, other, peerWords, pieces, progress, shortBy, size, timeLeft, totals } from "../model";
 import { qrSvg } from "./qr";
 import { type Car, type Wagons, KIND_COLOR } from "../wagons";
 
-const P = { swap: "M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", plus: "M12 5v14M5 12h14", list: "M4 6h16M4 12h16M4 18h10", tray: "M12 3v11M7.5 9.5 12 14l4.5-4.5M4 15v4h16v-4", gear: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5", x: "M6 6l12 12M18 6 6 18", check: "m5 12.5 4.5 4.5L19 7.5", wifi: "M3 9.5a13 13 0 0 1 18 0M6.5 13.2a8 8 0 0 1 11 0M10 16.8a3 3 0 0 1 4 0", off: "M3 9.5a13 13 0 0 1 5-3M14 6.300a13 13 0 0 1 7 3.200M6.500 13.200a8 8 0 0 1 4-2M10 16.800a3 3 0 0 1 4 0M4 4l16 16", photo: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", video: "M4 5h16v14H4zM10 9v6l5-3z", song: "M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0", doc: "M6 3h8l4 4v14H6zM9 12h6M9 16h6", zip: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", folder: "M3 6h6l2 2h10v11H3z", first: "M12 20V8M6.500 13 12 7.500 17.500 13M5 4h14" };
+const P = { swap: "M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", plus: "M12 5v14M5 12h14", list: "M4 6h16M4 12h16M4 18h10", tray: "M12 3v11M7.5 9.5 12 14l4.5-4.5M4 15v4h16v-4", gear: "M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5v5M8 14.5v5", x: "M6 6l12 12M18 6 6 18", check: "m5 12.5 4.5 4.5L19 7.5", wifi: "M3 9.5a13 13 0 0 1 18 0M6.5 13.2a8 8 0 0 1 11 0M10 16.8a3 3 0 0 1 4 0", off: "M3 9.5a13 13 0 0 1 5-3M14 6.300a13 13 0 0 1 7 3.200M6.500 13.200a8 8 0 0 1 4-2M10 16.800a3 3 0 0 1 4 0M4 4l16 16", photo: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", video: "M4 5h16v14H4zM10 9v6l5-3z", song: "M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0", doc: "M6 3h8l4 4v14H6zM9 12h6M9 16h6", zip: "M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8", folder: "M3 6h6l2 2h10v11H3z", drive: "M4 6h16v12H4zM4 13h16M8 15.500h.01", first: "M12 20V8M6.500 13 12 7.500 17.500 13M5 4h14" };
 export const icon = (n: keyof typeof P, z = 22) =>
   `<svg viewBox="0 0 24 24" width="${z}" height="${z}" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`;
 const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -231,6 +231,22 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     if (box.open && open === "shelf") void loadShelf();
   });
 
+  /* ---------- drives ---------- */
+  let drives: Drive[] = [];
+  async function loadDrives() {
+    try {
+      drives = (await backend.drives?.()) ?? [];
+    } catch (e) {
+      console.warn(e);
+      drives = [];
+    }
+    again();
+  }
+  // a drive may have been plugged in while the app was away
+  addEventListener("focus", () => {
+    if (box.open && open === "add") void loadDrives();
+  });
+
   /* ---------- sheets ---------- */
   let open: Sheet | "" = "",
     painted = "";
@@ -251,7 +267,12 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       const pick = s.suggestions && backend.drop
         ? `<label class="own" for="own">${icon("folder")}<span><b>Use your own files</b><small>Pick some, or drop them on the window. They stay on this page and are not sent.</small></span><input type="file" id="own" multiple></label>`
         : `<button type="button" class="btn main wide" data-u="pick" data-v="files">${icon("plus")}Pick files</button><button type="button" class="btn wide" data-u="pick" data-v="folder">${icon("folder")}Pick a whole folder</button>`;
-      return head(`Add from ${esc(s.names[s.from])}`, "Whole folders are fine. Add as many as you like.") + `<ul>${offered.join("")}</ul>` + pick;
+      const from = (d: Drive, kind: "files" | "folder", label: string) =>
+        `<button type="button" class="btn" data-u="pick" data-v="${kind}" data-k="${esc(d.path)}" aria-label="Pick ${kind === "files" ? "files" : "a folder"} from ${esc(d.name)}">${label}</button>`;
+      const places = drives.length
+        ? `<h3>Drives</h3><ul class="drives">${drives.map((d) => `<li><span class="k">${icon("drive")}</span><div><b>${esc(d.name)}</b><small>${esc(d.path)}</small></div><p class="acts">${from(d, "files", "Files")}${from(d, "folder", "Folder")}</p></li>`).join("")}</ul>`
+        : "";
+      return head(`Add from ${esc(s.names[s.from])}`, "Whole folders are fine. Add as many as you like.") + `<ul>${offered.join("")}</ul>` + pick + places;
     },
     list: (s) => {
       const t = totals(s);
@@ -399,6 +420,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
       missing = null;
       void loadShelf();
     }
+    if (k === "add") void loadDrives();
     painted = V[k](S());
     box.innerHTML = `<div class="in">${painted}</div>`;
     if (!box.open) box.showModal();
@@ -410,13 +432,13 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     if (html === painted) return;
     const top = box.querySelector(".in")?.scrollTop ?? 0,
       a = document.activeElement as HTMLElement | null,
-      { u, v } = a?.dataset ?? {},
+      { u, v, k } = a?.dataset ?? {},
       id = a?.id,
       caret = a instanceof HTMLInputElement && a.type !== "file" ? a.selectionStart : null;
     painted = html;
     box.innerHTML = `<div class="in">${html}</div>`;
     box.querySelector(".in")!.scrollTop = top;
-    (id ? box.querySelector<HTMLElement>("#" + CSS.escape(id)) : u ? box.querySelector<HTMLElement>(`[data-u="${u}"]${v ? `[data-v="${CSS.escape(v)}"]` : ""}`) : null)?.focus();
+    (id ? box.querySelector<HTMLElement>("#" + CSS.escape(id)) : u ? box.querySelector<HTMLElement>(`[data-u="${u}"]${v ? `[data-v="${CSS.escape(v)}"]` : ""}${k ? `[data-k="${CSS.escape(k)}"]` : ""}`) : null)?.focus();
     if (caret !== null) (document.activeElement as HTMLInputElement).setSelectionRange?.(caret, caret);
   }
   const shut = () => box.open && box.close();
@@ -445,7 +467,7 @@ export function createUI(backend: Backend, wagons: Wagons, system?: System) {
     else if (u === "pick") {
       const before = S().lots.length;
       void run(
-        backend.add({ pick: v === "folder" ? "folder" : "files" }).then(() => {
+        backend.add({ pick: v === "folder" ? "folder" : "files", drive: k }).then(() => {
           if (S().lots.length > before && open === "add") shut();
         }),
       );

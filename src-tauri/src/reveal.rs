@@ -71,6 +71,8 @@ pub fn status(root: &Path, entry: &Entry) -> Status {
 }
 
 fn run(mut command: Command) -> Result<(), String> {
+    // Boxcar's own dark theme is not for the program that opens.
+    command.env_remove("GTK_THEME");
     let mut child = command
         .spawn()
         .map_err(|e| format!("That could not be opened ({e})."))?;
