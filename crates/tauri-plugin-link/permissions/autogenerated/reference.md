@@ -1,6 +1,6 @@
 ## Default Permission
 
-Join or host the direct link, and hear what happens to it.
+Join or host the direct link, hear what happens to it, and scan its QR code.
 
 #### This default permission set includes the following:
 
@@ -10,6 +10,7 @@ Join or host the direct link, and hear what happens to it.
 - `allow-host`
 - `allow-unhost`
 - `allow-host-status`
+- `allow-scan`
 - `allow-register-listener`
 - `allow-remove-listener`
 - `allow-check-permissions`
@@ -228,6 +229,32 @@ Enables the request_permissions command without any pre-configured scope.
 <td>
 
 Denies the request_permissions command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:allow-scan`
+
+</td>
+<td>
+
+Enables the scan command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`link:deny-scan`
+
+</td>
+<td>
+
+Denies the scan command without any pre-configured scope.
 
 </td>
 </tr>

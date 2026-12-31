@@ -14,7 +14,9 @@ import android.net.wifi.WifiNetworkSpecifier
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.activity.result.ActivityResult
 import app.tauri.PermissionState
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -24,6 +26,8 @@ import app.tauri.plugin.Channel
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import com.google.zxing.client.android.Intents
+import com.google.zxing.integration.android.IntentIntegrator
 import java.net.Inet4Address
 import java.net.InetAddress
 
@@ -38,6 +42,11 @@ private const val NEARBY_PERMISSION = "android.permission.NEARBY_WIFI_DEVICES"
 private const val NEARBY = "nearbyWifi"
 private const val LOCATION = "location"
 private const val NEARBY_SDK = 33
+
+private const val CAMERA = "camera"
+private const val NO_CAMERA =
+    "Boxcar may not use the camera. Allow it in the phone's settings, under Apps, Boxcar, " +
+        "Permissions. Or type the key."
 
 @InvokeArg
 class HostArgs {
@@ -57,7 +66,8 @@ class JoinArgs {
 
 /**
  * Joins the laptop's Wi-Fi network and ties this app's sockets to it, or has
- * this phone host one instead ([Host]). Never both at once.
+ * this phone host one instead ([Host]). Never both at once. It also reads
+ * the other device's QR code ([scan]).
  *
  * One rule keeps traffic off other networks: once the app is tied to the link,
  * only `leave` unties it. A lost link leaves the app tied to a dead network.
@@ -75,6 +85,7 @@ class JoinArgs {
             ],
             alias = LOCATION
         ),
+        Permission(strings = [Manifest.permission.CAMERA], alias = CAMERA),
     ]
 )
 class LinkPlugin(private val activity: Activity) : Plugin(activity) {
@@ -120,6 +131,50 @@ class LinkPlugin(private val activity: Activity) : Plugin(activity) {
         } else {
             invoke.reject("Boxcar may not use the local network", "permission_denied")
         }
+    }
+
+    /**
+     * Opens the scanner and resolves with the `text` of the first QR code, or
+     * without it if the person went back. All on this phone.
+     */
+    @Command
+    fun scan(invoke: Invoke) {
+        if (getPermissionState(CAMERA) == PermissionState.GRANTED) {
+            openScanner(invoke)
+        } else {
+            requestPermissionForAlias(CAMERA, invoke, "cameraAnswered")
+        }
+    }
+
+    @PermissionCallback
+    fun cameraAnswered(invoke: Invoke) {
+        if (getPermissionState(CAMERA) == PermissionState.GRANTED) {
+            openScanner(invoke)
+        } else {
+            invoke.reject(NO_CAMERA, "permission_denied")
+        }
+    }
+
+    private fun openScanner(invoke: Invoke) {
+        val intent = IntentIntegrator(activity)
+            .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+            .setPrompt("Point the camera at the code on the other device")
+            .setBeepEnabled(false)
+            .setOrientationLocked(false)
+            .createScanIntent()
+        startActivityForResult(invoke, intent, "scanned")
+    }
+
+    // A camera that does not open is reported by the scanner itself, on its screen.
+    @ActivityCallback
+    fun scanned(invoke: Invoke, result: ActivityResult) {
+        val data = result.data
+        if (data?.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false) == true) {
+            invoke.reject(NO_CAMERA, "permission_denied")
+            return
+        }
+        val text = IntentIntegrator.parseActivityResult(result.resultCode, data)?.contents
+        invoke.resolve(JSObject().apply { put("text", text) })
     }
 
     @Command
